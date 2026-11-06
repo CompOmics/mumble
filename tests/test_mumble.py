@@ -30,6 +30,7 @@ class TestPSMHandler:
         )
 
         mod_handler = MagicMock(spec=_ModificationHandler)
+        mod_handler.aa_sub_dict = {}
         psm_handler = PSMHandler(aa_combinations=0, fasta_file=None, mass_error=0.02)
         psm_handler.modification_handler = mod_handler
 
@@ -175,9 +176,8 @@ class TestPSMHandler:
         result_psm_list = psm_handler.get_modified_peptidoforms_list(psm)
 
         # order of PSMs/peptidoforms doesn't matter
-        expected_Peptidoforms = frozenset(
-            [Peptidoform("VTFTETPEDGSKW/2"), Peptidoform("VTFTETPEN[Deamidated]GSKW/2")]
-        )
+        # Asn->Asp gives the same residue masses as N[Deamidated], so only the latter is kept
+        expected_Peptidoforms = frozenset([Peptidoform("VTFTETPEN[Deamidated]GSKW/2")])
         result_Peptidoforms = frozenset(psm.peptidoform for psm in result_psm_list)
 
         # original psm should not be returned by default
@@ -197,10 +197,7 @@ class TestPSMHandler:
         result_peptidoforms = [result_psm.peptidoform for result_psm in result_psm_list]
 
         # all expected peptidoforms with 1 mod
-        expected_single_mod_Peptidoforms = [
-            Peptidoform("VTFTETPEDGSKW/2"),
-            Peptidoform("VTFTETPEN[Deamidated]GSKW/2"),
-        ]
+        expected_single_mod_Peptidoforms = [Peptidoform("VTFTETPEN[Deamidated]GSKW/2")]
 
         # some of the expected peptidoforms with 2 mods
         expected_double_mod_Peptidoforms = [
@@ -215,7 +212,7 @@ class TestPSMHandler:
         # check every peptidoform is unique, PSM non hashable so set(result_psm_list) results in error
         assert len(result_peptidoforms) == len(set(result_peptidoforms))
 
-        assert len(result_psm_list) == 186
+        assert len(result_psm_list) == 185
 
         assert all(
             peptidoform in result_peptidoforms for peptidoform in expected_single_mod_Peptidoforms
@@ -235,7 +232,7 @@ class TestPSMHandler:
         )
 
         assert psm in result_psm_list
-        assert len(result_psm_list) == 3
+        assert len(result_psm_list) == 2
 
 
 class TestModificationHandler:
@@ -854,6 +851,37 @@ class TestMumbleDecoySites:
         for p in real:
             residue = str(p.peptidoform).split("[Phospho]")[0][-1]
             assert residue in allowed or "[Phospho]-" in str(p.peptidoform), str(p.peptidoform)
+
+    def test_substitutions_get_no_decoys_and_yield_to_identical_modifications(self, tmp_path):
+        from psm_utils import PSM
+
+        mod_file = tmp_path / "mods.tsv"
+        mod_file.write_text(
+            "name\tresidue\nDeamidated\tN\nDeamidated\tQ\nAsn->Asp\tN\nGln->Glu\tQ\nAsp->Asn\tD\nGlu->Gln\tE\n"
+        )
+        handler = PSMHandler(
+            include_mumble_decoys=True,
+            include_original_psm=True,
+            modification_file=str(mod_file),
+        )
+        pf = Peptidoform("SNIWGAGTKTAQMW/2")
+        psm = PSM(
+            peptidoform=pf,
+            spectrum_id="1",
+            precursor_mz=(pf.theoretical_mass + 0.984016 + 2 * PROTON_MASS) / 2,
+        )
+        psms = handler.get_modified_peptidoforms_list(psm, include_original_psm=True)
+        candidates = {str(p.peptidoform): p["metadata"]["mumble_decoy_site"] for p in psms[1:]}
+
+        # Asn->Asp and Gln->Glu equal deamidation of the same residue: only Deamidated is kept.
+        assert "SN[Deamidated]IWGAGTKTAQMW/2" in candidates
+        assert "SNIWGAGTKTAQ[Deamidated]MW/2" in candidates
+        assert "SDIWGAGTKTAQMW/2" not in candidates
+        assert "SNIWGAGTKTAEMW/2" not in candidates
+        # Decoys only for Deamidated, never a copy of the original sequence.
+        decoys = [p for p, is_decoy in candidates.items() if is_decoy]
+        assert decoys and all("[Deamidated]" in p for p in decoys)
+        assert str(pf) not in candidates
 
     def test_flag_off_leaves_metadata_untouched(self):
         from psm_utils import PSM

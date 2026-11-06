@@ -184,13 +184,12 @@ class PSMHandler:
 
                         # If the modification is an amino acid substitution
                         if mod in self.modification_handler.aa_sub_dict:
-                            if (
-                                aa == self.modification_handler.aa_sub_dict[mod][0]
-                            ):  # TODO named tuple so indexing is not necesary and more clear
-                                new_peptidoform.parsed_sequence[loc] = (
-                                    self.modification_handler.aa_sub_dict[mod][1],
-                                    None,
-                                )
+                            source, target = self.modification_handler.aa_sub_dict[mod]
+                            if aa != source:
+                                # The substitution does not apply to this residue: no candidate.
+                                new_peptidoform = None
+                                break
+                            new_peptidoform.parsed_sequence[loc] = (target, None)
                         # If the modification is a standard modification
                         else:
                             new_peptidoform.parsed_sequence[loc] = (
@@ -218,6 +217,29 @@ class PSMHandler:
         copy_psm.peptidoform = new_peptidoform
         return copy_psm
 
+    @staticmethod
+    def _residue_mass_profile(peptidoform):
+        """
+        Mass of each residue including its modifications, terminal modifications included.
+
+        Args:
+            peptidoform (psm_utils.Peptidoform): Peptidoform object
+
+        return:
+            tuple | None: Residue masses rounded to 0.1 mDa, or None for unknown residues or
+            modifications without a mass.
+        """
+        try:
+            masses = [
+                std_aa_mass[aa] + sum(tag.mass for tag in mods or [])
+                for aa, mods in peptidoform.parsed_sequence
+            ]
+            masses[0] += sum(tag.mass for tag in peptidoform.properties["n_term"] or [])
+            masses[-1] += sum(tag.mass for tag in peptidoform.properties["c_term"] or [])
+        except (KeyError, AttributeError, TypeError):
+            return None
+        return tuple(round(m, 4) for m in masses)
+
     def _get_modified_peptidoforms(self, psm, include_original_psm=False) -> list:
         """
         Get modified peptidoforms derived from a single PSM.
@@ -242,6 +264,8 @@ class PSMHandler:
         if include_mumble_decoys and include_original_psm:
             psm["metadata"]["mumble_decoy_site"] = False
 
+        substitutions = []
+        profiles = {self._residue_mass_profile(psm.peptidoform)}
         modification_tuple_list = self.modification_handler.localize_mass_shift(
             psm, include_decoy_sites=include_mumble_decoys
         )
@@ -272,7 +296,24 @@ class PSMHandler:
                     )
                     if include_mumble_decoys:
                         new_psm["metadata"]["mumble_decoy_site"] = candidate.decoy_site
-                    modified_peptidoforms.append(new_psm)
+                    if any(
+                        mod in self.modification_handler.aa_sub_dict
+                        for _, mod in candidate.Localised_mass_shifts
+                    ):
+                        substitutions.append(new_psm)
+                    else:
+                        if not getattr(candidate, "decoy_site", False):
+                            profiles.add(self._residue_mass_profile(new_psm.peptidoform))
+                        modified_peptidoforms.append(new_psm)
+
+        # A substitution with the same residue masses as the original or as a modification
+        # candidate yields identical fragment ions; only the modification candidate is kept.
+        modified_peptidoforms.extend(
+            p
+            for p in substitutions
+            if self._residue_mass_profile(p.peptidoform) not in profiles
+            or self._residue_mass_profile(p.peptidoform) is None
+        )
 
         return modified_peptidoforms
 
@@ -724,8 +765,13 @@ class _ModificationHandler:
                 for candidate in combine_localizations(individual_localizations)
             )
 
-            # Decoy sites: single modifications only, one decoy per real site
-            if include_decoy_sites and len(combination) == 1:
+            # Decoy sites: single modifications only, one decoy per real site. An amino acid
+            # substitution cannot be placed on another residue, so it gets no decoy sites.
+            if (
+                include_decoy_sites
+                and len(combination) == 1
+                and combination[0] not in self.aa_sub_dict
+            ):
                 mod = combination[0]
                 decoys = self.get_decoy_localisation(
                     psm,
