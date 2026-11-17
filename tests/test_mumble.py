@@ -883,6 +883,26 @@ class TestMumbleDecoySites:
         assert decoys and all("[Deamidated]" in p for p in decoys)
         assert str(pf) not in candidates
 
+    def test_decoy_with_real_residue_masses_is_dropped(self, tmp_path):
+        from psm_utils import PSM
+
+        mod_file = tmp_path / "mods.tsv"
+        mod_file.write_text("name\tresidue\nPEITC\tK\nPEITC\tN-term\n")
+        handler = PSMHandler(
+            include_mumble_decoys=True, include_original_psm=True, modification_file=str(mod_file)
+        )
+        shift = handler.modification_handler.name_to_mass_residue_dict["PEITC"].mass
+        pf = Peptidoform("ALGVLAQLIW/2")  # no K: the N-terminus is the only real site
+        psm = PSM(
+            peptidoform=pf,
+            spectrum_id="1",
+            precursor_mz=(pf.theoretical_mass + shift + 2 * PROTON_MASS) / 2,
+        )
+        psms = handler.get_modified_peptidoforms_list(psm, include_original_psm=True)
+        candidates = {str(p.peptidoform): p["metadata"]["mumble_decoy_site"] for p in psms[1:]}
+
+        assert candidates == {"[PEITC]-ALGVLAQLIW/2": False}  # A[PEITC] would be its fragment twin
+
     def test_flag_off_leaves_metadata_untouched(self):
         from psm_utils import PSM
 

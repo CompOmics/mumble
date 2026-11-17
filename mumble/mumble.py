@@ -264,7 +264,7 @@ class PSMHandler:
         if include_mumble_decoys and include_original_psm:
             psm["metadata"]["mumble_decoy_site"] = False
 
-        substitutions = []
+        substitutions, decoys = [], []
         profiles = {self._residue_mass_profile(psm.peptidoform)}
         modification_tuple_list = self.modification_handler.localize_mass_shift(
             psm, include_decoy_sites=include_mumble_decoys
@@ -301,9 +301,10 @@ class PSMHandler:
                         for _, mod in candidate.Localised_mass_shifts
                     ):
                         substitutions.append(new_psm)
+                    elif getattr(candidate, "decoy_site", False):
+                        decoys.append(new_psm)
                     else:
-                        if not getattr(candidate, "decoy_site", False):
-                            profiles.add(self._residue_mass_profile(new_psm.peptidoform))
+                        profiles.add(self._residue_mass_profile(new_psm.peptidoform))
                         modified_peptidoforms.append(new_psm)
 
         # A substitution with the same residue masses as the original or as a modification
@@ -313,6 +314,11 @@ class PSMHandler:
             for p in substitutions
             if self._residue_mass_profile(p.peptidoform) not in profiles
             or self._residue_mass_profile(p.peptidoform) is None
+        )
+        # A decoy site with the same residue masses as a real candidate (e.g. residue 1 next to
+        # an allowed N-terminal site) yields identical fragment ions and is not a decoy.
+        modified_peptidoforms.extend(
+            p for p in decoys if self._residue_mass_profile(p.peptidoform) not in profiles
         )
 
         return modified_peptidoforms

@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Decoy sites (`include_mumble_decoys`) are no longer generated for amino-acid substitutions
   (was a copy of the unmodified peptide flagged as decoy site). A substitution placed on a
   residue other than its source residue no longer yields a candidate.
+- A decoy site with the same residue masses as a real candidate is no longer generated (e.g. a
+  decoy on the first residue next to an allowed N-terminal site, which gives the same fragment
+  ions as the real site).
 
 ### Changed
 - An amino-acid substitution candidate is dropped when the original peptide or a modification
