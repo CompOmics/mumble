@@ -883,6 +883,22 @@ class TestMumbleDecoySites:
         assert decoys and all("[Deamidated]" in p for p in decoys)
         assert str(pf) not in candidates
 
+    def test_substitution_with_several_source_residues_applies_to_each(self, tmp_path):
+        from psm_utils import PSM
+
+        mod_file = tmp_path / "mods.tsv"
+        mod_file.write_text("name\tresidue\nXle->Val\tL\nXle->Val\tI\n")
+        handler = PSMHandler(include_original_psm=True, modification_file=str(mod_file))
+        pf = Peptidoform("LPADITEDEF/1")
+        psm = PSM(
+            peptidoform=pf,
+            spectrum_id="1",
+            precursor_mz=pf.theoretical_mass - 14.01565 + PROTON_MASS,
+        )
+        psms = handler.get_modified_peptidoforms_list(psm, include_original_psm=True)
+
+        assert {str(p.peptidoform) for p in psms[1:]} == {"VPADITEDEF/1", "LPADVTEDEF/1"}
+
     def test_decoy_with_real_residue_masses_is_dropped(self, tmp_path):
         from psm_utils import PSM
 

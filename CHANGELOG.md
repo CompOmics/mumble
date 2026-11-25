@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A decoy site with the same residue masses as a real candidate is no longer generated (e.g. a
   decoy on the first residue next to an allowed N-terminal site, which gives the same fragment
   ions as the real site).
+- An amino-acid substitution with several source residues (`Xle->Val` on L and I) is applied to
+  each of them (was only the last listed residue, so for example no Leu to Val candidates). The
+  target residue no longer requires a substitution with that residue as source in the
+  modification list.
 
 ### Changed
 - An amino-acid substitution candidate is dropped when the original peptide or a modification

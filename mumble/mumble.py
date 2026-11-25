@@ -32,6 +32,12 @@ PROTON_MASS = 1.007276467  # (Da)
 # Amino acid combinations (protein-level extensions) are named "+" + residues, e.g. "+GG",
 # so they do not clash with Unimod names such as GG (ubiquitination remnant).
 AA_ADDITION_PREFIX = "+"
+# Residue written for the target of an Unimod substitution name ("Ser->Xle" gives I).
+SUBSTITUTION_TARGET_RESIDUE = {
+    "Ala": "A", "Arg": "R", "Asn": "N", "Asp": "D", "Cys": "C", "Gln": "Q", "Glu": "E",
+    "Gly": "G", "His": "H", "Ile": "I", "Leu": "L", "Lys": "K", "Met": "M", "Phe": "F",
+    "Pro": "P", "Ser": "S", "Thr": "T", "Trp": "W", "Tyr": "Y", "Val": "V", "Xle": "I",
+}
 
 # suppress warnings from sqlalchemy
 warnings.filterwarnings("ignore", category=exc.SAWarning, message=".*will copy column.*")
@@ -185,7 +191,7 @@ class PSMHandler:
                         # If the modification is an amino acid substitution
                         if mod in self.modification_handler.aa_sub_dict:
                             source, target = self.modification_handler.aa_sub_dict[mod]
-                            if aa != source:
+                            if aa not in source:
                                 # The substitution does not apply to this residue: no candidate.
                                 new_peptidoform = None
                                 break
@@ -850,24 +856,23 @@ class _ModificationHandler:
 
     def _get_aa_sub_dict(self):
         """
-        Get dictionary with name as key and mass and residue as value.
+        Get the source residues and the target residue of each amino acid substitution.
 
         return:
-            dict: Dictionary with name as key and mass and residue as value
+            dict: Substitution name to (source residues, target residue), e.g.
+            ``{"Xle->Val": ("IL", "V")}``.
         """
 
         aa_sub_df = self.modification_df[
             self.modification_df["classification"] == "AA substitution"
         ]
-        aa_dict = {
-            name.split("->")[0]: residue
-            for name, residue in zip(aa_sub_df["name"], aa_sub_df["residue"])
+        sources = {}
+        for name, residue in zip(aa_sub_df["name"], aa_sub_df["residue"]):
+            sources.setdefault(name, set()).add(residue)
+        return {
+            name: ("".join(sorted(residues)), SUBSTITUTION_TARGET_RESIDUE[name.split("->")[1]])
+            for name, residues in sources.items()
         }
-        aa_sub_dict = {
-            name: (residue, aa_dict[name.split("->")[1]])
-            for name, residue in zip(aa_sub_df["name"], aa_sub_df["residue"])
-        }
-        return aa_sub_dict
 
     def _add_amino_acid_combinations(self, number_of_aa=1):
         """
