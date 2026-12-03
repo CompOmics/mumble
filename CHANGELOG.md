@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `metadata["candidate_type"]` and `metadata["candidate_name"]` on every PSM: the type of its
+  candidate (`modification`, `substitution` or `extension`, joined with `+` for mixed
+  combinations; `original` for the original PSM) and the names of its mass shifts.
+- `metadata["mass_shift"]` and `metadata["unexplained_mass_shift"]` on original PSMs: the mass
+  shift in Da, and `True` when the unmodified peptide fits at none of the `isotope_errors` and no
+  candidate was generated.
+
 ### Fixed
 - Precursor masses were computed with the mass of a hydrogen atom instead of a proton, making
   every mass shift `charge` x 0.55 mDa too small. Matches near the `mass_error` boundary can change.

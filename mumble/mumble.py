@@ -218,6 +218,31 @@ class PSMHandler:
         copy_psm.peptidoform = new_peptidoform
         return copy_psm
 
+    def _get_candidate_type(self, candidate) -> tuple[str, str]:
+        """
+        Classify a modification candidate.
+
+        Args:
+            candidate (Modification_candidate): Candidate from ``localize_mass_shift``
+
+        return:
+            tuple: Candidate type (``modification``, ``substitution`` or ``extension``; the
+            types of a combination joined with ``+``) and the names of its mass shifts,
+            joined with ``,``.
+        """
+        types, names = set(), []
+        for loc, mod in candidate.Localised_mass_shifts:
+            if loc in ("prepeptide", "postpeptide"):
+                types.add("extension")
+                names.append(mod.removeprefix(AA_ADDITION_PREFIX))
+            elif mod in self.modification_handler.aa_sub_dict:
+                types.add("substitution")
+                names.append(mod)
+            else:
+                types.add("modification")
+                names.append(mod)
+        return "+".join(sorted(types)), ",".join(names)
+
     def _get_modified_peptidoforms(self, psm, include_original_psm=False) -> list:
         """
         Get modified peptidoforms derived from a single PSM.
@@ -236,6 +261,10 @@ class PSMHandler:
             # Isotope error at which the unmodified peptide explains the precursor, if any.
             original_isotope_error = self.modification_handler.get_original_isotope_error(psm)
             psm["metadata"]["isotope_error"] = str(original_isotope_error or 0)
+            mass_shift = self.modification_handler._get_mass_shift(psm)
+            psm["metadata"]["mass_shift"] = str(round(mass_shift, 6))
+            psm["metadata"]["candidate_type"] = "original"
+            psm["metadata"]["candidate_name"] = ""
             modified_peptidoforms.append(psm)
 
         include_mumble_decoys = self.params["include_mumble_decoys"]
@@ -270,9 +299,18 @@ class PSMHandler:
                     new_psm["metadata"]["isotope_error"] = str(
                         getattr(candidate, "isotope_error", 0)
                     )
+                    candidate_type, candidate_name = self._get_candidate_type(candidate)
+                    new_psm["metadata"]["candidate_type"] = candidate_type
+                    new_psm["metadata"]["candidate_name"] = candidate_name
                     if include_mumble_decoys:
                         new_psm["metadata"]["mumble_decoy_site"] = candidate.decoy_site
                     modified_peptidoforms.append(new_psm)
+
+        if include_original_psm:
+            # The original PSM is the only one returned when no candidate was found.
+            psm["metadata"]["unexplained_mass_shift"] = (
+                original_isotope_error is None and len(modified_peptidoforms) == 1
+            )
 
         return modified_peptidoforms
 

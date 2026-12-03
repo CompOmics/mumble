@@ -154,6 +154,7 @@ class TestPSMHandler:
         psm_handler, mod_handler, psm = setup_psmhandler
 
         psm_list = [psm]
+        mod_handler.aa_sub_dict = {}
         mod_handler.localize_mass_shift.return_value = [
             Modification_candidate(Localised_mass_shifts=[Localised_mass_shift("N-term", "mod1")])
         ]
@@ -907,6 +908,40 @@ class TestIsotopeErrors:
         assert psms[0]["metadata"]["isotope_error"] == "1"
 
 
+def test_candidate_type_and_unexplained_mass_shift_metadata(tmp_path):
+    from psm_utils import PSM
+
+    modification_file = tmp_path / "modifications.tsv"
+    modification_file.write_text(
+        "unimod_id\tname\tresidue\n34\tMethyl\tK\n571\tGly->Ala\tG\n544\tAla->Gly\tA\n"
+    )
+    handler = PSMHandler(include_original_psm=True, modification_file=str(modification_file))
+
+    def run(shift):
+        pf = Peptidoform("ARTKQTARKSTGGKAPR/2")
+        psm = PSM(
+            peptidoform=pf,
+            spectrum_id="1",
+            precursor_mz=(pf.theoretical_mass + shift) / 2 + PROTON_MASS,
+        )
+        psms = handler.get_modified_peptidoforms_list(psm, include_original_psm=True)
+        return psms[0]["metadata"], {
+            (p["metadata"]["candidate_type"], p["metadata"]["candidate_name"]) for p in psms[1:]
+        }
+
+    # Gly to Ala: explained by a substitution and by a methylation
+    original, candidates = run(14.01565)
+    assert original["candidate_type"] == "original"
+    assert original["unexplained_mass_shift"] is False
+    assert {("substitution", "Gly->Ala"), ("modification", "Methyl")} <= candidates
+
+    # No candidate and no isotope error explains the shift
+    original, candidates = run(0.5)
+    assert not candidates
+    assert original["unexplained_mass_shift"] is True
+    assert float(original["mass_shift"]) == pytest.approx(0.5, abs=1e-4)
+
+
 def test_amino_acid_combination_matches_mass_shift(tmp_path):
     from psm_utils import PSM
 
@@ -921,9 +956,10 @@ def test_amino_acid_combination_matches_mass_shift(tmp_path):
         precursor_mz=(pf.theoretical_mass + std_aa_mass["W"] + 2 * 1.007276) / 2,
     )
     psms = handler.get_modified_peptidoforms_list(psm, include_original_psm=True)
-    assert any(p.peptidoform.sequence == "WPEPTIDEK" for p in psms), [
-        str(p.peptidoform) for p in psms
-    ]
+    extended = [p for p in psms if p.peptidoform.sequence == "WPEPTIDEK"]
+    assert extended, [str(p.peptidoform) for p in psms]
+    assert extended[0]["metadata"]["candidate_type"] == "extension"
+    assert extended[0]["metadata"]["candidate_name"] == "W"
 
 
 def test_amino_acid_combination_and_unimod_gg_both_generated(tmp_path):
