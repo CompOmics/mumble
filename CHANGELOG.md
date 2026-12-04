@@ -22,6 +22,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   skipped. They are now named with a `+` prefix (`+GG`), so both explanations are generated.
 - Amino-acid combinations were only checked against the first protein of a PSM. All proteins are
   now checked, and each extended PSM keeps only the proteins that contain its sequence.
+- Decoy sites (`include_mumble_decoys`) are no longer generated for amino-acid substitutions
+  (was a copy of the unmodified peptide flagged as decoy site). A substitution placed on a
+  residue other than its source residue no longer yields a candidate.
+- A decoy site with the same residue masses as a real candidate is no longer generated (e.g. a
+  decoy on the first residue next to an allowed N-terminal site, which gives the same fragment
+  ions as the real site).
+- An amino-acid substitution with several source residues (`Xle->Val` on L and I) is applied to
+  each of them (was only the last listed residue, so for example no Leu to Val candidates). The
+  target residue no longer requires a substitution with that residue as source in the
+  modification list.
+
+### Changed
+- An amino-acid substitution candidate is dropped when the original peptide or a modification
+  candidate has the same residue masses (e.g. `Asn->Asp` and `N[Deamidated]`); the modification
+  candidate is kept.
 
 ## [0.4.0] - 2026-10-08
 
