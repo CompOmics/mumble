@@ -823,7 +823,7 @@ class TestModificationHandler:
             psm_list_unmapped_psms, include_original_psm=False, include_decoy_psm=False
         )
 
-        assert len(mapped_psms) == 418
+        assert len(mapped_psms) == 397
 
 
 class TestMumbleDecoySites:
@@ -1064,6 +1064,51 @@ def test_amino_acid_combination_splits_proteins(tmp_path):
     assert proteins["PEPTIDEK"] == ["P1", "P2", "P3"]
     assert proteins["WPEPTIDEK"] == ["P1"]
     assert proteins["PEPTIDEKW"] == ["P2"]
+
+
+def test_duplicate_candidates_of_a_spectrum_are_dropped(tmp_path):
+    from psm_utils import PSM
+
+    fasta = tmp_path / "proteins.fasta"
+    fasta.write_text(">P1\nMAHTFEVTGQETVAQIKR\n>P2\nAAAAK\n")
+    handler = PSMHandler(aa_combinations=1, fasta_file=str(fasta), include_original_psm=True)
+    full = Peptidoform("HTFEVTGQETVAQIK/2")
+    precursor_mz = (full.theoretical_mass + 2 * PROTON_MASS) / 2
+
+    def psm(sequence, spectrum_id, rank):
+        return PSM(
+            peptidoform=Peptidoform(f"{sequence}/2"),
+            spectrum_id=spectrum_id,
+            run="run1",
+            rank=rank,
+            is_decoy=False,
+            protein_list=["P1"],
+            precursor_mz=precursor_mz,
+        )
+
+    # Spectrum 1: both truncated PSMs extend to the rank-1 PSM. Spectrum 2: they extend to the
+    # same new candidate.
+    psm_list = PSMList(
+        psm_list=[
+            psm("HTFEVTGQETVAQIK", "1", 1),
+            psm("TFEVTGQETVAQIK", "1", 2),
+            psm("HTFEVTGQETVAQI", "1", 3),
+            psm("TFEVTGQETVAQIK", "2", 1),
+            psm("HTFEVTGQETVAQI", "2", 2),
+        ]
+    )
+    new = handler.add_modified_psms(psm_list, include_original_psm=True)
+    full_rows = [
+        p
+        for p in new
+        if p.peptidoform.sequence == "HTFEVTGQETVAQIK" and not p.peptidoform.is_modified
+    ]
+    assert [(p.spectrum_id, p["metadata"]["original_psm"]) for p in full_rows] == [
+        ("1", True),
+        ("2", False),
+    ]
+    assert full_rows[1].rank == 1
+    assert len(new) == len({(p.spectrum_id, str(p.peptidoform)) for p in new})
 
 
 if __name__ == "__main__":

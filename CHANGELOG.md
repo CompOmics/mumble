@@ -15,6 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shift in Da, and `True` when the unmodified peptide fits at none of the `isotope_errors` and no
   candidate was generated.
 
+### Changed
+- `add_modified_psms` no longer returns a candidate whose peptidoform (charge included) is that of
+  an input PSM of the same spectrum, such as a shorter input PSM extended to the sequence of
+  another input PSM. Identical candidates of one spectrum are returned once: a real candidate
+  before a decoy site, then the one derived from the best-ranked input PSM.
+
 ### Fixed
 - Precursor masses were computed with the mass of a hydrogen atom instead of a proton, making
   every mass shift `charge` x 0.55 mDa too small. Matches near the `mass_error` boundary can change.

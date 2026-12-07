@@ -461,19 +461,68 @@ class PSMHandler:
                     psm, include_original_psm=include_original_psm
                 )
                 if new_psms:
-                    total_new_psms += (
-                        len(new_psms) if not include_original_psm else len(new_psms) - 1
-                    )
                     mass_shifted_psms += 1
                     new_psm_list.extend(new_psms)
                 progress.update(task, advance=1)
 
+        n_before = len(new_psm_list)
+        new_psm_list = self._drop_duplicate_candidates(new_psm_list, parsed_psm_list)
+        logger.info(
+            f"Dropped {n_before - len(new_psm_list)} candidates identical to an input PSM or to "
+            "another candidate of the same spectrum"
+        )
+        total_new_psms = sum(not p["metadata"].get("original_psm") for p in new_psm_list)
         if total_new_psms != 0:
             logger.info(f"Added a total of {total_new_psms} on {mass_shifted_psms} different PSMs")
         else:
             logger.warning("No modified PSMs found, ensure open modification search was enabled")
 
         return PSMList(psm_list=new_psm_list)
+
+    @staticmethod
+    def _drop_duplicate_candidates(new_psms, input_psms) -> list:
+        """
+        Remove candidates that repeat a PSM of the same spectrum.
+
+        A candidate is dropped when its peptidoform (charge included) is that of an input PSM of
+        the same spectrum, for example a shorter input PSM extended to the sequence of another
+        input PSM. Of identical candidates of one spectrum one is kept: a real candidate before a
+        decoy site, then the candidate derived from the best-ranked input PSM. Targets and decoys
+        are compared separately.
+
+        Args:
+            new_psms (list): PSMs from ``_get_modified_peptidoforms``, with or without the
+                original PSMs.
+            input_psms (iterable): The input PSMs.
+
+        return:
+            list: ``new_psms`` without the dropped candidates, in the same order.
+        """
+
+        def key(psm):
+            return (psm.run, psm.collection, psm.spectrum_id, psm.is_decoy, str(psm.peptidoform))
+
+        input_keys = {key(psm) for psm in input_psms}
+        best = {}
+        for i, psm in enumerate(new_psms):
+            if psm["metadata"].get("original_psm"):
+                continue
+            k = key(psm)
+            if k in input_keys:
+                continue
+            order = (
+                bool(psm["metadata"].get("mumble_decoy_site", False)),
+                psm.rank if psm.rank is not None else float("inf"),
+                i,
+            )
+            if k not in best or order < best[k]:
+                best[k] = order
+        keep = {order[-1] for order in best.values()}
+        return [
+            psm
+            for i, psm in enumerate(new_psms)
+            if i in keep or psm["metadata"].get("original_psm")
+        ]
 
     def _parse_psm_list(
         self, psm_list, psm_file_type="infer", modification_mapping=None
