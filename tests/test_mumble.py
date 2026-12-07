@@ -901,7 +901,9 @@ class TestMumbleDecoySites:
         assert {str(p.peptidoform) for p in psms[1:]} == {"VPADITEDEF/1", "LPADVTEDEF/1"}
 
     @pytest.mark.parametrize("exclude_mutations, expected", [(False, ["KFNEKILEK/2"]), (True, [])])
-    def test_default_list_substitutions_follow_exclude_mutations(self, exclude_mutations, expected):
+    def test_default_list_substitutions_follow_exclude_mutations(
+        self, exclude_mutations, expected
+    ):
         from psm_utils import PSM
 
         # Val->Phe (+47.9999 Da) is in the default modification list
