@@ -11,7 +11,44 @@
 
 ## Overview
 
-The PSM Modification Handler is a Python-based tool designed to find candidate unimod modifications for mass shifts. The tool allows users to apply modifications to PSMs, localize mass shifts, and generate lists of modified PSMs.
+Mumble proposes explanations for the precursor mass shift of PSMs from an open or
+wide-tolerance search: Unimod modifications, amino acid substitutions and peptide extensions.
+For every PSM it writes one candidate PSM per explanation and per site.
+
+Mumble does not score the candidates or estimate a false discovery rate. Its output is a list
+of candidates, not of identifications. Choosing the best candidate per spectrum and controlling
+the FDR is done by rescoring, in most cases with MS²Rescore.
+
+## Use with MS²Rescore
+
+Mumble is built into [MS²Rescore](https://github.com/compomics/ms2rescore) as a PSM generator.
+Install both with:
+
+```bash
+pip install --pre "ms2rescore[mumble]"
+```
+
+and add Mumble to the MS²Rescore configuration:
+
+```toml
+[ms2rescore.psm_generator.mumble]
+mass_error = 0.02
+include_mumble_decoys = true
+isotope_errors = [0, 1]
+```
+
+MS²Rescore then:
+
+- runs Mumble on all PSMs, decoys included, and keeps the original PSMs next to the candidates
+  (`include_decoy_psm` and `include_original_psm` are always on);
+- computes features for the original PSMs and the candidates and rescores them together;
+- with `rank_sites`, reports per spectrum the best-supported candidate and its site, with a
+  localisation status and confidence.
+
+The Mumble metadata (see [Output](#output)) is kept in the MS²Rescore output as
+`meta:<key>` columns. The
+[MS²Rescore Mumble user guide](https://ms2rescore.readthedocs.io/en/latest/userguide/mumble/)
+describes the full configuration, the output columns and the report.
 
 ## Features
 
@@ -76,13 +113,18 @@ To run the CLI, use the following command:
 mumble [OPTIONS] INPUT_FILE
 ```
 
-Where `INPUT_FILE` is the path to the input file containing the PSM data.
+Where `INPUT_FILE` is the path to the input file containing the PSM data. It can also be given
+with `--psm-list`.
+
+For a standalone run whose output will be rescored, add `--include-original-psm` and
+`--include-decoy-psm`, so that the original PSMs compete with their candidates and decoy PSMs
+get candidates as well.
 
 #### Parameters:
 
 Here are the available options you can pass when running the command:
 
-- **`--psm-list`**: (required) Path to the input file containing the PSM data. Must be provided if not already set via arguments.
+- **`--psm-list`**: Path to the input file containing the PSM data, if not given as `INPUT_FILE`.
 - **`--modification-file`**: Path to a restriction list of modifications to use from Unimod. Defaults to `default_ptm_list.tsv` included with the package.
 - **`--psm-file-type`**: Type of the input file to read with PSM_utils (e.g., `mzid`, `tsv`). Default is "infer".
 - **`--aa-combinations`**: Maximum number of amino acids that can be added to the N- or C-terminus of the peptide, as found in the protein sequence. Requires a `fasta_file`. Default is `0`.
@@ -90,7 +132,7 @@ Here are the available options you can pass when running the command:
 - **`--mass-error`**: Mass error for the mass shift, default is `0.02`.
 - **`--output-file`**: Path to the output file to write modified PSMs.
 - **`--write-filetype`**: Type of the output file to write with PSM_utils (e.g., `tsv`, `csv`). Default is `tsv`.
-- **`--include-decoy-psm`**: Flag to parse modifications for decoys in the modified PSM list.
+- **`--include-decoy-psm`**: Also generate candidates for decoy PSMs. Needed when the output is rescored with target-decoy FDR control.
 - **`--include-mumble-decoys`**: Also place each single modification on residues it cannot occupy (one decoy site per real site). Decoy-site PSMs are flagged in `metadata["mumble_decoy_site"]` and serve as negatives for site-localisation models.
 - **`--isotope-errors`**: Precursor isotope error (number of 13C spacings) to consider when matching a mass shift. Repeat the option for several values, e.g. `--isotope-errors 0 --isotope-errors 1`. Default is `0`. The assigned value is written to `metadata["isotope_error"]`.
 - **`--include-original-psm`**: Flag to keep the original PSMs in the modified PSM list. Original PSMs get the mass shift in Da in `metadata["mass_shift"]`, and `metadata["unexplained_mass_shift"]` is `True` when no candidate or isotope error explains it.
@@ -103,7 +145,7 @@ Here are the available options you can pass when running the command:
 
 #### Examples:
 
-1. **Modify a single PSM**:
+1. **Generate candidates for a PSM file**:
 ```bash
 mumble --psm-list "path/to/psm_file.mzid" --mass-error 0.02 --output-file "modified_psms.tsv"
 ```
@@ -189,6 +231,23 @@ Here's a quick example of how to use the PSM Modification Handler through the py
 >>> psm_handler.write_modified_psm_list(modified_psm_list, output_file="modified_psms.tsv", psm_file_type="tsv")
 ```
 For more information on PSM objects and PSM lists visit [psm_utils](https://github.com/compomics/psm_utils)
+
+## Output
+
+The output contains one row per candidate, and with `include_original_psm` also the original
+PSMs. Each candidate keeps the spectrum, score and other fields of the PSM it was generated
+from; its `peptidoform` (and `protein_list` for extensions) is the candidate. Mumble adds these
+keys to the PSM metadata, written as `meta:<key>` columns in a TSV file:
+
+| Key | Description |
+|---|---|
+| `original_psm` | `True` for an original PSM, `False` for a candidate. |
+| `candidate_type` | `original`, `modification`, `substitution` or `extension`; joined with `+` for a combination of types. |
+| `candidate_name` | Names of the mass shifts of the candidate (empty for an original PSM). Extensions are named with a `+` prefix, such as `+GG`. |
+| `isotope_error` | Isotope error at which the candidate explains the precursor mass. For an original PSM, the isotope error at which the unmodified peptide fits (`0` if it does not fit). |
+| `mass_shift` | Original PSMs only: the mass shift in Da between the precursor and the unmodified peptide. |
+| `unexplained_mass_shift` | Original PSMs only: `True` when the unmodified peptide fits at none of the `isotope_errors` and no candidate was generated. |
+| `mumble_decoy_site` | With `include_mumble_decoys` only: `True` for a decoy site, `False` for a real candidate or an original PSM. |
 
 ## Testing
 

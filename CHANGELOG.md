@@ -51,6 +51,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - README section "Candidate types": the three candidate types and the order of preference
   between them (extension, modification, substitution) when they give the same or nearly the
   same fragment ions.
+- README sections "Use with MS²Rescore" and "Output" (metadata keys), the settings for a
+  standalone run whose output is rescored, and corrected CLI input description.
 
 ## [0.4.0] - 2026-10-08
 
