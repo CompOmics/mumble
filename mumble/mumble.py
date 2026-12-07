@@ -797,6 +797,10 @@ class _ModificationHandler:
     def localize_mass_shift(self, psm, include_decoy_sites=False) -> list[namedtuple]:
         """Give potential localisations of a mass shift in a peptide
 
+        A single modification at a peptide end is not returned when an amino acid combination
+        on that side explains the same mass shift at the same isotope error: extensions are
+        preferred over modifications, as modifications are over substitutions.
+
         Args:
             psm (psm_utils.PSM): PSM object
             include_decoy_sites (bool, optional): Also return candidates with single
@@ -869,12 +873,35 @@ class _ModificationHandler:
             cache[cache_key] = result
             return result
 
+        # A modification at a peptide end with the mass of the residues next to the peptide in
+        # the protein gives nearly the same fragment ions as the extension by those residues;
+        # only the extension is kept.
+        extension_sides = {
+            (loc.loc, isotope_error)
+            for combination, isotope_error in potential_modifications
+            if len(combination) == 1 and combination[0].startswith(AA_ADDITION_PREFIX)
+            for loc in get_single_mod_localizations(combination[0], psm)
+        }
+        last_residue = len(psm.peptidoform.parsed_sequence) - 1
+
+        def drop_end_sites(localizations, isotope_error):
+            ends = set()
+            if ("prepeptide", isotope_error) in extension_sides:
+                ends |= {"N-term", 0}
+            if ("postpeptide", isotope_error) in extension_sides:
+                ends |= {"C-term", last_residue}
+            return [loc for loc in localizations if loc.loc not in ends]
+
         feasible_modifications_candidates = []
         for combination, isotope_error in potential_modifications:
             # Get localizations for each modification in the combination
             individual_localizations = [
                 get_single_mod_localizations(mod, psm) for mod in combination
             ]
+            if len(combination) == 1 and combination[0] not in self.aa_sub_dict:
+                individual_localizations = [
+                    drop_end_sites(individual_localizations[0], isotope_error)
+                ]
 
             # Combine localizations
             feasible_modifications_candidates.extend(

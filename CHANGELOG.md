@@ -20,6 +20,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an input PSM of the same spectrum, such as a shorter input PSM extended to the sequence of
   another input PSM. Identical candidates of one spectrum are returned once: a real candidate
   before a decoy site, then the one derived from the best-ranked input PSM.
+- A single modification at a peptide end (terminus or end residue) is no longer generated when an
+  amino-acid combination (`aa_combinations`) on that side explains the same mass shift at the same
+  isotope error, for example `[Carbamidomethyl]-PEPTIDE` when the protein has Gly before
+  `PEPTIDE`. Only the extended peptide is returned, and the decoy sites of that modification
+  follow the remaining real sites.
+- An amino-acid substitution candidate is dropped when the original peptide or a modification
+  candidate has the same residue masses (e.g. `Asn->Asp` and `N[Deamidated]`); the modification
+  candidate is kept.
 
 ### Fixed
 - Precursor masses were computed with the mass of a hydrogen atom instead of a proton, making
@@ -39,10 +47,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   target residue no longer requires a substitution with that residue as source in the
   modification list.
 
-### Changed
-- An amino-acid substitution candidate is dropped when the original peptide or a modification
-  candidate has the same residue masses (e.g. `Asn->Asp` and `N[Deamidated]`); the modification
-  candidate is kept.
+### Documentation
+- README section "Candidate types": the three candidate types and the order of preference
+  between them (extension, modification, substitution) when they give the same or nearly the
+  same fragment ions.
 
 ## [0.4.0] - 2026-10-08
 

@@ -20,6 +20,32 @@ The PSM Modification Handler is a Python-based tool designed to find candidate u
 - **Flexible Input/Output**: Read PSMs from various file formats, modify them, and write the results to different output formats.
 - **Customizable Modifications**: Supports the addition of amino acid combinations and handles custom modifications through the Unimod database.
 
+## Candidate types
+
+Mumble explains a mass shift with three types of candidates, recorded in
+`metadata["candidate_type"]`:
+
+- **extension**: the peptide extended by the residues next to it in the protein
+  (`aa_combinations`, requires a `fasta_file`);
+- **modification**: a Unimod modification placed on an allowed residue or terminus;
+- **substitution**: an amino acid substitution.
+
+The order of preference between types is **extension, then modification, then
+substitution**. In the following cases, two candidates of different types give the same or
+nearly the same fragment ions, and only the preferred one is returned:
+
+- A single modification at a peptide end (the terminus or the end residue) with the mass of
+  the residues next to the peptide in the protein is not returned when the extension by those
+  residues is. For example, `[Carbamidomethyl]-PEPTIDE` is dropped in favour of `GPEPTIDE`
+  when the protein has Gly before `PEPTIDE`, because Carbamidomethyl and Gly have the same
+  mass. Unimod modifications with an amino acid mass at a peptide end, such as GG (equal to
+  Asn), are therefore reported as extensions when the protein has that residue there.
+- A substitution with the same residue masses as the original peptide or as a modification
+  candidate is not returned.
+
+With `include_mumble_decoys`, the decoy sites of a modification follow its remaining real
+sites.
+
 ## Installation
 
 ### Prerequisites

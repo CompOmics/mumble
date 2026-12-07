@@ -1111,5 +1111,53 @@ def test_duplicate_candidates_of_a_spectrum_are_dropped(tmp_path):
     assert len(new) == len({(p.spectrum_id, str(p.peptidoform)) for p in new})
 
 
+def test_end_modification_with_the_mass_of_the_flanking_residue_is_dropped(tmp_path):
+    from psm_utils import PSM
+
+    # +57.021 Da is both Carbamidomethyl and Gly. P1 has Gly before the peptide, P2 has Lys.
+    fasta = tmp_path / "proteins.fasta"
+    fasta.write_text(">P1\nMAGHTFEVTGQETVAQIKR\n>P2\nMAKHTFEVTGQETVAQIKR\n")
+    handler = PSMHandler(
+        aa_combinations=1,
+        fasta_file=str(fasta),
+        include_original_psm=True,
+        include_mumble_decoys=True,
+    )
+    precursor_mz = (Peptidoform("GHTFEVTGQETVAQIK/2").theoretical_mass + 2 * PROTON_MASS) / 2
+    psm_list = PSMList(
+        psm_list=[
+            PSM(
+                peptidoform=Peptidoform("HTFEVTGQETVAQIK/2"),
+                spectrum_id=spectrum_id,
+                run="run1",
+                rank=1,
+                is_decoy=False,
+                protein_list=[protein],
+                precursor_mz=precursor_mz,
+            )
+            for spectrum_id, protein in [("1", "P1"), ("2", "P2")]
+        ]
+    )
+    new = handler.add_modified_psms(psm_list, include_original_psm=True)
+
+    def candidates(spectrum_id, decoy_site):
+        return {
+            str(p.peptidoform)
+            for p in new
+            if p.spectrum_id == spectrum_id
+            and not p["metadata"]["original_psm"]
+            and p["metadata"]["mumble_decoy_site"] is decoy_site
+        }
+
+    n_terminal = {"[Carbamidomethyl]-HTFEVTGQETVAQIK/2", "H[Carbamidomethyl]TFEVTGQETVAQIK/2"}
+    real_1, real_2 = candidates("1", False), candidates("2", False)
+    assert "GHTFEVTGQETVAQIK/2" in real_1
+    assert not n_terminal & real_1
+    assert "HTFEVTGQETVAQIK[Carbamidomethyl]/2" in real_1
+    assert n_terminal <= real_2
+    # Decoy sites follow the number of real sites
+    assert len(candidates("1", True)) == len(real_1 - {"GHTFEVTGQETVAQIK/2"})
+
+
 if __name__ == "__main__":
     pytest.main()
