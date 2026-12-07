@@ -900,6 +900,22 @@ class TestMumbleDecoySites:
 
         assert {str(p.peptidoform) for p in psms[1:]} == {"VPADITEDEF/1", "LPADVTEDEF/1"}
 
+    @pytest.mark.parametrize("exclude_mutations, expected", [(False, ["KFNEKILEK/2"]), (True, [])])
+    def test_default_list_substitutions_follow_exclude_mutations(self, exclude_mutations, expected):
+        from psm_utils import PSM
+
+        # Val->Phe (+47.9999 Da) is in the default modification list
+        handler = PSMHandler(exclude_mutations=exclude_mutations)
+        target = Peptidoform("KFNEKILEK/2")
+        psm = PSM(
+            peptidoform=Peptidoform("KVNEKILEK/2"),
+            spectrum_id="1",
+            precursor_mz=(target.theoretical_mass + 2 * PROTON_MASS) / 2,
+        )
+        psms = handler.get_modified_peptidoforms_list(psm, include_original_psm=False)
+
+        assert [str(p.peptidoform) for p in psms] == expected
+
     def test_decoy_with_real_residue_masses_is_dropped(self, tmp_path):
         from psm_utils import PSM
 

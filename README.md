@@ -65,7 +65,8 @@ Mumble explains a mass shift with three types of candidates, recorded in
 - **extension**: the peptide extended by the residues next to it in the protein
   (`aa_combinations`, requires a `fasta_file`);
 - **modification**: a Unimod modification placed on an allowed residue or terminus;
-- **substitution**: an amino acid substitution.
+- **substitution**: an amino acid substitution. The default modification list includes them;
+  `exclude_mutations` turns them off.
 
 The order of preference between types is **extension, then modification, then
 substitution**. In the following cases, two candidates of different types give the same or
@@ -125,7 +126,7 @@ get candidates as well.
 Here are the available options you can pass when running the command:
 
 - **`--psm-list`**: Path to the input file containing the PSM data, if not given as `INPUT_FILE`.
-- **`--modification-file`**: Path to a restriction list of modifications to use from Unimod. Defaults to `default_ptm_list.tsv` included with the package.
+- **`--modification-file`**: Path to a restriction list of modifications to use from Unimod. Defaults to `default_ptm_list.tsv` included with the package, which includes amino acid substitutions.
 - **`--psm-file-type`**: Type of the input file to read with PSM_utils (e.g., `mzid`, `tsv`). Default is "infer".
 - **`--aa-combinations`**: Maximum number of amino acids that can be added to the N- or C-terminus of the peptide, as found in the protein sequence. Requires a `fasta_file`. Default is `0`.
 - **`--fasta-file`**: Path to a fasta file (for use with `aa_combinations`).
@@ -137,7 +138,7 @@ Here are the available options you can pass when running the command:
 - **`--isotope-errors`**: Precursor isotope error (number of 13C spacings) to consider when matching a mass shift. Repeat the option for several values, e.g. `--isotope-errors 0 --isotope-errors 1`. Default is `0`. The assigned value is written to `metadata["isotope_error"]`.
 - **`--include-original-psm`**: Flag to keep the original PSMs in the modified PSM list. Original PSMs get the mass shift in Da in `metadata["mass_shift"]`, and `metadata["unexplained_mass_shift"]` is `True` when no candidate or isotope error explains it.
 - **`--combination-length`**: Maximum number of modifications per combination. All lower numbers will be included as well. Default is `1`.
-- **`--exclude-mutations`**: If set, modifications with the classification 'AA substitution' will be excluded.
+- **`--exclude-mutations`**: If set, no amino acid substitution candidates are generated (modifications with the Unimod classification 'AA substitution').
 - **`--config-file`**: Path to a config file for additional configuration parameters (e.g., custom modification sets, advanced settings).
 - **`--log-level`**: Set the logging level. Options: `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`. Default is `INFO`.
 - **`--clear-cache`**: Remove the modification cache file and exit early.
