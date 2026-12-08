@@ -126,7 +126,7 @@ get candidates as well.
 Here are the available options you can pass when running the command:
 
 - **`--psm-list`**: Path to the input file containing the PSM data, if not given as `INPUT_FILE`.
-- **`--modification-file`**: Path to a restriction list of modifications to use from Unimod. Defaults to `default_ptm_list.tsv` included with the package, which includes amino acid substitutions.
+- **`--modification-file`**: Path to a restriction list of modifications to use from Unimod. Defaults to `default_ptm_list.tsv` included with the package, which includes amino acid substitutions and leaves out Oxidation of M (set it as a variable modification in the search).
 - **`--psm-file-type`**: Type of the input file to read with PSM_utils (e.g., `mzid`, `tsv`). Default is "infer".
 - **`--aa-combinations`**: Maximum number of amino acids that can be added to the N- or C-terminus of the peptide, as found in the protein sequence. Requires a `fasta_file`. Default is `0`.
 - **`--fasta-file`**: Path to a fasta file (for use with `aa_combinations`).

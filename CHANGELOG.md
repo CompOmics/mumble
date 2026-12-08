@@ -17,10 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - The default modification list (`default_ptm_list.tsv`) includes 136 amino-acid substitutions
-  (`exclude_mutations` turns them off), Lactylation, and the residues C (Carbamidomethyl,
-  Oxidation), M (Dioxidation) and K (Hex). It no longer includes 96 reagent and probe
-  modifications (biotin, organophosphate and labelling reagents, ubiquitin probes) or entries
-  that are absent from the bundled Unimod database.
+  (`exclude_mutations` turns them off), Lactylation, the residues C (Carbamidomethyl,
+  Oxidation), M (Dioxidation) and K (Hex), and the C-terminal modifications Amidated, Methyl and
+  Cation:Na. It no longer includes 98 reagent and probe modifications (biotin, organophosphate
+  and labelling reagents, ubiquitin probes) or entries that are absent from the bundled Unimod
+  database. Oxidation of M is not included; set it as a variable modification in the search.
 - `add_modified_psms` no longer returns a candidate whose peptidoform (charge included) is that of
   an input PSM of the same spectrum. Identical candidates of one spectrum are returned once: a
   real candidate before a decoy site, then the one derived from the best-ranked input PSM.

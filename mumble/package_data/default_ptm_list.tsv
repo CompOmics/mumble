@@ -64,8 +64,6 @@ unimod_id	name	residue
 1389	HN3_mustard	C
 1389	HN3_mustard	H
 1390	Oxidation+NEM	C
-1397	Iodoacetanilide	K
-1397	Iodoacetanilide	N-term
 1400	MurNAc	A
 1412	s-GlcNAc	S
 1413	PhosphoHex(2)	S
@@ -136,6 +134,7 @@ unimod_id	name	residue
 200	Ethanedithiol	S
 200	Ethanedithiol	T
 2014	Nitrene	Y
+2	Amidated	C-term
 21	Phospho	C
 21	Phospho	D
 21	Phospho	E
@@ -178,6 +177,7 @@ unimod_id	name	residue
 303	DeStreak	C
 30	Cation:Na	D
 30	Cation:Na	E
+30	Cation:Na	C-term
 312	Cysteinyl	C
 314	Nmethylmaleimide	C
 314	Nmethylmaleimide	K
@@ -206,6 +206,7 @@ unimod_id	name	residue
 34	Methyl	R
 34	Methyl	S
 34	Methyl	T
+34	Methyl	C-term
 350	Trp->Hydroxykynurenin	W
 351	Trp->Kynurenin	W
 352	Lys->Allysine	K
@@ -230,11 +231,6 @@ unimod_id	name	residue
 35	Oxidation	W
 35	Oxidation	Y
 360	Pro->Pyrrolidinone	P
-362	Diisopropylphosphate	K
-362	Diisopropylphosphate	N-term
-362	Diisopropylphosphate	S
-362	Diisopropylphosphate	T
-362	Diisopropylphosphate	Y
 368	Cys->Dha	C
 369	Pro->Pyrrolidone	P
 36	Dimethyl	K
