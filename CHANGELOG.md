@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   combinations; `original` for the original PSM) and the names of its mass shifts.
 - `metadata["mass_shift"]` and `metadata["unexplained_mass_shift"]` on original PSMs: the mass
   shift in Da, and `True` when the unmodified peptide fits at none of the `isotope_errors` and no
-  candidate was generated.
+  candidate was generated. The candidates of an original PSM carry its `mass_shift`.
 
 ### Changed
 - The default modification list (`default_ptm_list.tsv`) includes 136 amino-acid substitutions

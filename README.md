@@ -136,7 +136,7 @@ Here are the available options you can pass when running the command:
 - **`--include-decoy-psm`**: Also generate candidates for decoy PSMs. Needed when the output is rescored with target-decoy FDR control.
 - **`--include-mumble-decoys`**: Also place each single modification on residues it cannot occupy (one decoy site per real site). Decoy-site PSMs are flagged in `metadata["mumble_decoy_site"]` and serve as negatives for site-localisation models.
 - **`--isotope-errors`**: Precursor isotope error (number of 13C spacings) to consider when matching a mass shift. Repeat the option for several values, e.g. `--isotope-errors 0 --isotope-errors 1`. Default is `0`. The assigned value is written to `metadata["isotope_error"]`.
-- **`--include-original-psm`**: Flag to keep the original PSMs in the modified PSM list. Original PSMs get the mass shift in Da in `metadata["mass_shift"]`, and `metadata["unexplained_mass_shift"]` is `True` when no candidate or isotope error explains it.
+- **`--include-original-psm`**: Flag to keep the original PSMs in the modified PSM list. Original PSMs and their candidates get the mass shift in Da of the original PSM in `metadata["mass_shift"]`, and original PSMs get `metadata["unexplained_mass_shift"]`, `True` when no candidate or isotope error explains it.
 - **`--combination-length`**: Maximum number of modifications per combination. All lower numbers will be included as well. Default is `1`.
 - **`--exclude-mutations`**: If set, no amino acid substitution candidates are generated (modifications with the Unimod classification 'AA substitution').
 - **`--config-file`**: Path to a config file for additional configuration parameters (e.g., custom modification sets, advanced settings).
@@ -246,7 +246,7 @@ keys to the PSM metadata, written as `meta:<key>` columns in a TSV file:
 | `candidate_type` | `original`, `modification`, `substitution` or `extension`; joined with `+` for a combination of types. |
 | `candidate_name` | Names of the mass shifts of the candidate (empty for an original PSM). Extensions are named with a `+` prefix, such as `+GG`. |
 | `isotope_error` | Isotope error at which the candidate explains the precursor mass. For an original PSM, the isotope error at which the unmodified peptide fits (`0` if it does not fit). |
-| `mass_shift` | Original PSMs only: the mass shift in Da between the precursor and the unmodified peptide. |
+| `mass_shift` | With `include_original_psm`: the mass shift in Da between the precursor and the unmodified peptide of the original PSM, on the original PSM and its candidates. |
 | `unexplained_mass_shift` | Original PSMs only: `True` when the unmodified peptide fits at none of the `isotope_errors` and no candidate was generated. |
 | `mumble_decoy_site` | With `include_mumble_decoys` only: `True` for a decoy site, `False` for a real candidate or an original PSM. |
 
