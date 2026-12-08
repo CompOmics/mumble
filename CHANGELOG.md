@@ -36,6 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   candidate is kept.
 
 ### Fixed
+- The candidates of a PSM are returned in a fixed order (allowed residues in the order of the
+  modification list, then position in the peptide), so repeated runs give the same output order.
 - Precursor masses were computed with the mass of a hydrogen atom instead of a proton, making
   every mass shift `charge` x 0.55 mDa too small. Matches near the `mass_error` boundary can change.
 - Amino-acid combinations (`aa_combinations`) named like a Unimod modification (`GG`) were

@@ -673,7 +673,7 @@ class _ModificationHandler:
 
     def get_localisation(
         self, psm, modification_name, residue_list, restrictions
-    ) -> set[namedtuple]:
+    ) -> list[namedtuple]:
         """
         Localise a given modification in a peptide
 
@@ -684,7 +684,8 @@ class _ModificationHandler:
             restrictions (list): List of restrictions
 
             return:
-                list: List of localised_mass_shift
+                list: List of localised_mass_shift without duplicates, in the order of
+                ``residue_list`` and, per residue, of position in the peptide
         """
         loc_list = []
         Localised_mass_shift = namedtuple("Localised_mass_shift", ["loc", "modification"])
@@ -732,8 +733,8 @@ class _ModificationHandler:
                     ]
                 )
 
-        # remove duplicate locations
-        return set(loc_list)
+        # remove duplicate locations, keeping the first occurrence
+        return list(dict.fromkeys(loc_list))
 
     @staticmethod
     def get_decoy_localisation(psm, modification_name, residue_list, n_sites) -> list:
