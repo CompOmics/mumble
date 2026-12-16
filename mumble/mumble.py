@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import pickle
+import tempfile
 import warnings
 from collections import namedtuple
 from copy import deepcopy
@@ -402,7 +403,7 @@ class PSMHandler:
 
             task = progress.add_task("Processing PSMs...", total=len(parsed_psm_list))
             for psm in parsed_psm_list:
-                if (psm.is_decoy) & (not include_decoy_psm):
+                if psm.is_decoy and not include_decoy_psm:
                     progress.update(task, advance=1)
                     continue
                 new_psms = self._get_modified_peptidoforms(
@@ -1042,20 +1043,26 @@ class _ModificationCache:
         self.modifications_names = []
         self.modification_df = None
 
-        # get cache file path
-        self.cache_file = self._get_cache_file_path()
+        key = hashlib.sha256(repr(self._cache_metadata()).encode()).hexdigest()[:16]
+        self.cache_file = os.path.join(self._get_cache_dir(), f"modifications_cache_{key}.pkl")
 
     @classmethod
     def _remove_cache(cls):
         """
-        Remove the cache file for modifications.
+        Remove the modification cache files of all setups.
         """
-        cache_file = cls._get_cache_file_path()
-        if os.path.exists(cache_file):
-            os.remove(cache_file)
-            logger.info("Modification cache removed.")
+        cache_dir = cls._get_cache_dir()
+        cache_files = [
+            f
+            for f in os.listdir(cache_dir)
+            if f.startswith("modifications_cache") and f.endswith(".pkl")
+        ]
+        for f in cache_files:
+            os.remove(os.path.join(cache_dir, f))
+        if cache_files:
+            logger.info(f"Removed {len(cache_files)} modification cache file(s).")
         else:
-            logger.warning("Modification cache file does not exist.")
+            logger.warning("No modification cache files found.")
 
     def load_cache(self, force_reload=False):
         """
@@ -1067,16 +1074,19 @@ class _ModificationCache:
         self._load_or_generate_data(force_reload=force_reload)
 
     @classmethod
-    def _get_cache_file_path(cls):
+    def _get_cache_dir(cls):
         """
-        Get path to cache file for combinations of modifications.
+        Get the folder of the modification cache files.
+
+        Each setup (mumble version, combination length and modification file) has its own cache
+        file in this folder.
 
         return:
-            str: path to cache file
+            str: path to the cache folder
         """
         cache_dir = platformdirs.user_cache_dir(appname="mumble")
         os.makedirs(cache_dir, exist_ok=True)
-        return os.path.join(cache_dir, "modifications_cache.pkl")
+        return cache_dir
 
     @staticmethod
     def _calculate_file_hash(file_path: str) -> str:
@@ -1099,26 +1109,43 @@ class _ModificationCache:
         """Load data from cache or generate and save it if cache doesn't exist."""
         if os.path.exists(self.cache_file) and not force_reload:
             logger.info("Checking cache")
-            with open(self.cache_file, "rb") as f:
-                cache_data = pickle.load(f)
-
-            if cache_data["metadata"] == (
-                self.combination_length,
-                self.modification_file_hash,
-            ):
-                logger.debug("Cache metadata matches current configuration")
-                try:
-                    logger.info("Using cached modification data")
-                    self.modification_df = cache_data["modification_df"]
-                    self.monoisotopic_masses = cache_data["monoisotopic_masses"]
-                    self.modifications_names = cache_data["modifications_names"]
-                except KeyError:
-                    logger.info("Cached data invalid or incomplete, regenerating cache")
-                    self._regenerate_and_save_cache()
-            else:
+            try:
+                with open(self.cache_file, "rb") as f:
+                    cache_data = pickle.load(f)
+                metadata = cache_data["metadata"]
+                modification_df = cache_data["modification_df"]
+                monoisotopic_masses = cache_data["monoisotopic_masses"]
+                modifications_names = cache_data["modifications_names"]
+            except (
+                OSError,
+                EOFError,
+                pickle.UnpicklingError,
+                ImportError,
+                AttributeError,
+                TypeError,
+                ValueError,
+                IndexError,
+                KeyError,
+            ) as e:
+                logger.info(f"Cache unreadable ({type(e).__name__}), regenerating")
                 self._regenerate_and_save_cache()
+                return
+            if metadata != self._cache_metadata():
+                logger.info("Cache does not match current configuration, regenerating")
+                self._regenerate_and_save_cache()
+                return
+            logger.info("Using cached modification data")
+            self.modification_df = modification_df
+            self.monoisotopic_masses = monoisotopic_masses
+            self.modifications_names = modifications_names
         else:
             self._regenerate_and_save_cache()
+
+    def _cache_metadata(self) -> tuple:
+        """Return the key that a cache file must match to be reused."""
+        from mumble import __version__
+
+        return (__version__, self.combination_length, self.modification_file_hash)
 
     def get_unimod_database(self):
         """
@@ -1255,6 +1282,25 @@ class _ModificationCache:
         else:
             return [], []
 
+    def _write_cache(self, cache_data: dict) -> None:
+        """
+        Write the cache to a temporary file in the cache folder and move it into place.
+
+        When the cache file is in use by another process (``PermissionError`` on Windows), a
+        warning is logged and the existing cache file is kept. The temporary file is always removed.
+        """
+        fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(self.cache_file), suffix=".tmp")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                pickle.dump(cache_data, f)
+            try:
+                os.replace(tmp_path, self.cache_file)
+            except PermissionError:
+                logger.warning(f"{self.cache_file} is in use, modification cache not updated")
+        finally:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+
     def _regenerate_and_save_cache(self) -> None:
         """Regenerate data and save it to the cache."""
         logger.info("Generating new cache data")
@@ -1265,19 +1311,14 @@ class _ModificationCache:
         logger.debug(
             f"New cache metadata: \ncombination length {self.combination_length}, \nmodification file hash {self.modification_file_hash}",
         )
-        with open(self.cache_file, "wb") as f:
-            pickle.dump(
-                {
-                    "metadata": (
-                        self.combination_length,
-                        self.modification_file_hash,
-                    ),
-                    "modification_df": self.modification_df,
-                    "monoisotopic_masses": self.monoisotopic_masses,
-                    "modifications_names": self.modifications_names,
-                },
-                f,
-            )
+        self._write_cache(
+            {
+                "metadata": self._cache_metadata(),
+                "modification_df": self.modification_df,
+                "monoisotopic_masses": self.monoisotopic_masses,
+                "modifications_names": self.modifications_names,
+            }
+        )
 
         # Update class variables
         self.monoisotopic_masses = self.monoisotopic_masses

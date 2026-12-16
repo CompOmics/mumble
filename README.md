@@ -136,7 +136,7 @@ Here are the available options you can pass when running the command:
 - **`--combination-length`**: Maximum number of modifications per combination. All lower numbers will be included as well. Default is `1`.
 - **`--config-file`**: Path to a config file for additional configuration parameters (e.g., custom modification sets, advanced settings).
 - **`--log-level`**: Set the logging level. Options: `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`. Default is `INFO`.
-- **`--clear-cache`**: Remove the modification cache file and exit early.
+- **`--clear-cache`**: Remove the modification cache files of all setups and exit early.
 - **`--all-unimod-modifications`**: Use all available modifications from Unimod instead of a subset.
 
 #### Examples:

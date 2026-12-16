@@ -119,7 +119,7 @@ CLI_OPTIONS = {
     "--clear-cache/--no-clear-cache",
     is_flag=True,
     default=False,
-    help="Remove the modification cache file and exit early.",
+    help="Remove the modification cache files of all setups and exit early.",
 )
 def main(clear_cache, **kwargs):
     """

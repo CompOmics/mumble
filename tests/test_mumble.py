@@ -1,5 +1,6 @@
 import os
 from collections import namedtuple
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pandas as pd
@@ -10,7 +11,14 @@ from pyteomics import proforma
 from pyteomics.fasta import IndexedFASTA
 from pyteomics.mass import std_aa_mass
 
-from mumble.mumble import C13_SPACING, PROTON_MASS, PSMHandler, _ModificationHandler
+from mumble import __version__
+from mumble.mumble import (
+    C13_SPACING,
+    PROTON_MASS,
+    PSMHandler,
+    _ModificationCache,
+    _ModificationHandler,
+)
 
 # Define named tuples globally
 Localised_mass_shift = namedtuple("Localised_mass_shift", ["loc", "modification"])
@@ -1070,3 +1078,109 @@ def test_end_modification_with_the_mass_of_the_flanking_residue_is_dropped(tmp_p
 
 if __name__ == "__main__":
     pytest.main()
+
+
+def test_psm_without_decoy_label_gets_candidates(tmp_path):
+    modification_file = tmp_path / "modifications.tsv"
+    modification_file.write_text("unimod_id\tname\tresidue\n34\tMethyl\tK\n")
+    handler = PSMHandler(modification_file=str(modification_file))
+    pf = Peptidoform("ARTKQTARKSTGGKAPR/2")
+    psm = PSM(
+        peptidoform=pf,
+        spectrum_id="1",
+        precursor_mz=(pf.theoretical_mass + 14.01565) / 2 + PROTON_MASS,
+    )
+    assert psm.is_decoy is None
+
+    new = handler.add_modified_psms(PSMList(psm_list=[psm]), include_original_psm=False)
+    assert {p["metadata"]["candidate_name"] for p in new} == {"Methyl"}
+
+
+def test_unreadable_or_outdated_cache_is_rebuilt(tmp_path, monkeypatch):
+    import pickle
+
+    monkeypatch.setattr(
+        _ModificationCache, "_get_cache_dir", classmethod(lambda cls: str(tmp_path))
+    )
+    modification_file = tmp_path / "modifications.tsv"
+    modification_file.write_text("unimod_id\tname\tresidue\n34\tMethyl\tK\n")
+
+    def load():
+        cache = _ModificationCache(modification_file=str(modification_file))
+        cache.load_cache()
+        with open(cache.cache_file, "rb") as f:
+            return cache, pickle.load(f)
+
+    cache_file = Path(_ModificationCache(modification_file=str(modification_file)).cache_file)
+    for content in [b"truncated", pickle.dumps({"metadata": (1, "hash")})]:
+        cache_file.write_bytes(content)
+        cache, cache_data = load()
+        assert ("Methyl",) in cache.modifications_names
+        assert cache_data["metadata"][0] == __version__
+    assert [f.name for f in tmp_path.iterdir() if f.suffix == ".tmp"] == []
+
+
+def test_cache_in_use_is_kept_and_no_temporary_file_is_left(tmp_path, monkeypatch):
+    import pickle
+
+    import mumble.mumble
+
+    monkeypatch.setattr(
+        _ModificationCache, "_get_cache_dir", classmethod(lambda cls: str(tmp_path))
+    )
+    modification_file = tmp_path / "modifications.tsv"
+    modification_file.write_text("unimod_id\tname\tresidue\n34\tMethyl\tK\n")
+    cache = _ModificationCache(modification_file=str(modification_file))
+    cache_file = Path(cache.cache_file)
+    real_replace = os.replace
+
+    cache.load_cache()
+    with open(cache_file, "rb") as f:
+        assert pickle.load(f)["metadata"] == cache._cache_metadata()
+
+    # The cache file is in use: the run continues and the existing cache is kept
+    cache_file.write_bytes(b"old")
+    monkeypatch.setattr(os, "replace", MagicMock(side_effect=PermissionError("in use")))
+    cache.load_cache(force_reload=True)
+    assert ("Methyl",) in cache.modifications_names
+    assert cache_file.read_bytes() == b"old"
+
+    # Writing fails
+    monkeypatch.setattr(os, "replace", real_replace)
+    monkeypatch.setattr(mumble.mumble.pickle, "dump", MagicMock(side_effect=OSError("disk full")))
+    with pytest.raises(OSError):
+        cache.load_cache(force_reload=True)
+
+    assert [f.name for f in tmp_path.iterdir() if f.suffix == ".tmp"] == []
+
+
+def test_each_setup_has_its_own_cache_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        _ModificationCache, "_get_cache_dir", classmethod(lambda cls: str(tmp_path))
+    )
+    methyl = tmp_path / "methyl.tsv"
+    methyl.write_text("unimod_id\tname\tresidue\n34\tMethyl\tK\n")
+    acetyl = tmp_path / "acetyl.tsv"
+    acetyl.write_text("unimod_id\tname\tresidue\n1\tAcetyl\tK\n")
+
+    def cache_files():
+        return sorted(f.name for f in tmp_path.glob("modifications_cache*.pkl"))
+
+    setups = [
+        _ModificationCache(modification_file=str(methyl)),
+        _ModificationCache(modification_file=str(acetyl)),
+        _ModificationCache(combination_length=2, modification_file=str(methyl)),
+    ]
+    for cache in setups:
+        cache.load_cache()
+    assert len(cache_files()) == 3
+
+    # Loading a setup again reads its own file
+    files_before = {f: os.path.getmtime(tmp_path / f) for f in cache_files()}
+    again = _ModificationCache(modification_file=str(acetyl))
+    again.load_cache()
+    assert again.modifications_names == [("Acetyl",)]
+    assert {f: os.path.getmtime(tmp_path / f) for f in cache_files()} == files_before
+
+    _ModificationCache._remove_cache()
+    assert cache_files() == []

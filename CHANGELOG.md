@@ -45,6 +45,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   only), and each extended PSM keeps only the proteins that contain its sequence.
 - A decoy site with the same residue masses as a real candidate is no longer generated (e.g. a
   decoy on the first residue next to an allowed N-terminal site).
+- PSMs without a decoy label (`is_decoy` unset) are processed (raised a `TypeError`).
+- Each setup (mumble version, `combination_length` and modification file) has its own
+  modification cache file (was one shared file). `--clear-cache` removes the files of all
+  setups.
+- The modification cache is rebuilt when it is unreadable. It is written to a temporary file
+  that replaces the cache when complete; when the cache file is in use by another process, a
+  warning is logged and the existing file is kept.
 
 ### Documentation
 - README section "Candidate types": the two candidate types and the preference for an
