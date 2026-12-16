@@ -32,30 +32,6 @@ PROTON_MASS = 1.007276467  # (Da)
 # Amino acid combinations (protein-level extensions) are named "+" + residues, e.g. "+GG",
 # so they do not clash with Unimod names such as GG (ubiquitination remnant).
 AA_ADDITION_PREFIX = "+"
-# Residue written for the target of an Unimod substitution name ("Ser->Xle" gives I).
-SUBSTITUTION_TARGET_RESIDUE = {
-    "Ala": "A",
-    "Arg": "R",
-    "Asn": "N",
-    "Asp": "D",
-    "Cys": "C",
-    "Gln": "Q",
-    "Glu": "E",
-    "Gly": "G",
-    "His": "H",
-    "Ile": "I",
-    "Leu": "L",
-    "Lys": "K",
-    "Met": "M",
-    "Phe": "F",
-    "Pro": "P",
-    "Ser": "S",
-    "Thr": "T",
-    "Trp": "W",
-    "Tyr": "Y",
-    "Val": "V",
-    "Xle": "I",
-}
 
 # suppress warnings from sqlalchemy
 warnings.filterwarnings("ignore", category=exc.SAWarning, message=".*will copy column.*")
@@ -81,7 +57,6 @@ class PSMHandler:
             add_aa_combinations=self.params["aa_combinations"],
             fasta_file=self.params["fasta_file"],
             combination_length=self.params["combination_length"],
-            exclude_mutations=self.params["exclude_mutations"],
             modification_file=self.params["modification_file"],
             isotope_errors=self.params["isotope_errors"],
         )
@@ -100,7 +75,6 @@ class PSMHandler:
         keys_with_defaults = {
             "mass_error": 0.02,
             "combination_length": 1,
-            "exclude_mutations": False,
             "aa_combinations": 0,
             "fasta_file": None,
             "psm_list": None,
@@ -206,20 +180,10 @@ class PSMHandler:
                             logger.warning(f"IndexError for {peptidoform} at {loc} with {mod}")
                             raise IndexError("Localisation is not in peptide")
 
-                        # If the modification is an amino acid substitution
-                        if mod in self.modification_handler.aa_sub_dict:
-                            source, target = self.modification_handler.aa_sub_dict[mod]
-                            if aa not in source:
-                                # The substitution does not apply to this residue: no candidate.
-                                new_peptidoform = None
-                                break
-                            new_peptidoform.parsed_sequence[loc] = (target, None)
-                        # If the modification is a standard modification
-                        else:
-                            new_peptidoform.parsed_sequence[loc] = (
-                                aa,
-                                [self.cached_process_tag_tokens(mod)],
-                            )
+                        new_peptidoform.parsed_sequence[loc] = (
+                            aa,
+                            [self.cached_process_tag_tokens(mod)],
+                        )
             new_peptidoforms.append(new_peptidoform)
         return new_peptidoforms
 
@@ -249,8 +213,8 @@ class PSMHandler:
             candidate (Modification_candidate): Candidate from ``localize_mass_shift``
 
         return:
-            tuple: Candidate type (``modification``, ``substitution`` or ``extension``; the
-            types of a combination joined with ``+``) and the names of its mass shifts,
+            tuple: Candidate type (``modification`` or ``extension``; the types of a
+            combination joined with ``+``) and the names of its mass shifts,
             joined with ``,``.
         """
         types, names = set(), []
@@ -258,9 +222,6 @@ class PSMHandler:
             if loc in ("prepeptide", "postpeptide"):
                 types.add("extension")
                 names.append(mod.removeprefix(AA_ADDITION_PREFIX))
-            elif mod in self.modification_handler.aa_sub_dict:
-                types.add("substitution")
-                names.append(mod)
             else:
                 types.add("modification")
                 names.append(mod)
@@ -317,7 +278,7 @@ class PSMHandler:
         if include_mumble_decoys and include_original_psm:
             psm["metadata"]["mumble_decoy_site"] = False
 
-        substitutions, decoys = [], []
+        decoys = []
         profiles = {self._residue_mass_profile(psm.peptidoform)}
         modification_tuple_list = self.modification_handler.localize_mass_shift(
             psm, include_decoy_sites=include_mumble_decoys
@@ -352,25 +313,12 @@ class PSMHandler:
                     new_psm["metadata"]["candidate_name"] = candidate_name
                     if include_mumble_decoys:
                         new_psm["metadata"]["mumble_decoy_site"] = candidate.decoy_site
-                    if any(
-                        mod in self.modification_handler.aa_sub_dict
-                        for _, mod in candidate.Localised_mass_shifts
-                    ):
-                        substitutions.append(new_psm)
-                    elif getattr(candidate, "decoy_site", False):
+                    if getattr(candidate, "decoy_site", False):
                         decoys.append(new_psm)
                     else:
                         profiles.add(self._residue_mass_profile(new_psm.peptidoform))
                         modified_peptidoforms.append(new_psm)
 
-        # A substitution with the same residue masses as the original or as a modification
-        # candidate yields identical fragment ions; only the modification candidate is kept.
-        modified_peptidoforms.extend(
-            p
-            for p in substitutions
-            if self._residue_mass_profile(p.peptidoform) not in profiles
-            or self._residue_mass_profile(p.peptidoform) is None
-        )
         # A decoy site with the same residue masses as a real candidate (e.g. residue 1 next to
         # an allowed N-terminal site) yields identical fragment ions and is not a decoy.
         modified_peptidoforms.extend(
@@ -604,7 +552,6 @@ class _ModificationHandler:
         add_aa_combinations=0,
         fasta_file=None,
         combination_length=1,
-        exclude_mutations=False,
         modification_file=None,
         isotope_errors=(0,),
     ) -> None:
@@ -616,13 +563,10 @@ class _ModificationHandler:
             add_aa_combinations (int, optional): Number of amino acid combinations to add as modification. Defaults to 0.
             fasta_file (str, optional): Path to the fasta file. Defaults to None.
             combination_length (int, optional): Maximum number of modifications per combination. All lower numbers will be included as well. Dfeaults to 1.
-            exclude_mutations (bool, optional): If True, modifications with the classification 'AA substitution' will be excluded. Defaults to False.
             isotope_errors (iterable of int, optional): Precursor isotope errors (number of 13C spacings) to consider when matching a mass shift. Defaults to (0,).
         """
-        # TODO add amino acid variations (mutation) as flag
         self.cache = _ModificationCache(
             combination_length=combination_length,
-            exclude_mutations=exclude_mutations,
             modification_file=modification_file,
         )
         self.cache.load_cache()
@@ -647,7 +591,6 @@ class _ModificationHandler:
             self.protein_level_check = False
 
         self.name_to_mass_residue_dict = self._get_name_to_mass_residue_dict()
-        self.aa_sub_dict = self._get_aa_sub_dict()
 
         self.mass_error = mass_error
         # Precursor isotope errors: for each k the shift minus k 13C spacings is also matched.
@@ -800,7 +743,7 @@ class _ModificationHandler:
 
         A single modification at a peptide end is not returned when an amino acid combination
         on that side explains the same mass shift at the same isotope error: extensions are
-        preferred over modifications, as modifications are over substitutions.
+        preferred over modifications.
 
         Args:
             psm (psm_utils.PSM): PSM object
@@ -899,7 +842,7 @@ class _ModificationHandler:
             individual_localizations = [
                 get_single_mod_localizations(mod, psm) for mod in combination
             ]
-            if len(combination) == 1 and combination[0] not in self.aa_sub_dict:
+            if len(combination) == 1:
                 individual_localizations = [
                     drop_end_sites(individual_localizations[0], isotope_error)
                 ]
@@ -910,13 +853,8 @@ class _ModificationHandler:
                 for candidate in combine_localizations(individual_localizations)
             )
 
-            # Decoy sites: single modifications only, one decoy per real site. An amino acid
-            # substitution cannot be placed on another residue, so it gets no decoy sites.
-            if (
-                include_decoy_sites
-                and len(combination) == 1
-                and combination[0] not in self.aa_sub_dict
-            ):
+            # Decoy sites: single modifications only, one decoy per real site.
+            if include_decoy_sites and len(combination) == 1:
                 mod = combination[0]
                 decoys = self.get_decoy_localisation(
                     psm,
@@ -986,26 +924,6 @@ class _ModificationHandler:
         if left <= right and left < len(arr) and right >= 0:
             return (left, right)
         return ()
-
-    def _get_aa_sub_dict(self):
-        """
-        Get the source residues and the target residue of each amino acid substitution.
-
-        return:
-            dict: Substitution name to (source residues, target residue), e.g.
-            ``{"Xle->Val": ("IL", "V")}``.
-        """
-
-        aa_sub_df = self.modification_df[
-            self.modification_df["classification"] == "AA substitution"
-        ]
-        sources = {}
-        for name, residue in zip(aa_sub_df["name"], aa_sub_df["residue"]):
-            sources.setdefault(name, set()).add(residue)
-        return {
-            name: ("".join(sorted(residues)), SUBSTITUTION_TARGET_RESIDUE[name.split("->")[1]])
-            for name, residues in sources.items()
-        }
 
     def _add_amino_acid_combinations(self, number_of_aa=1):
         """
@@ -1105,18 +1023,14 @@ class _ModificationHandler:
 class _ModificationCache:
     """Class that handles the cache for modifications."""
 
-    def __init__(
-        self, combination_length=1, exclude_mutations=False, modification_file=None
-    ) -> None:
+    def __init__(self, combination_length=1, modification_file=None) -> None:
         """
         Constructor of the class.
 
         Args:
             combination_length (int, optional): Maximum number of modifications per combination. All lower numbers will be included as well. Defaults to 1.
-            exclude_mutations (bool, optional): If True, modifications with the classification 'AA substitution' will be excluded. Defaults to False.
         """
         self.combination_length = combination_length
-        self.exclude_mutations = exclude_mutations
         self.modification_file = modification_file
         self.modification_file_hash = (
             self._calculate_file_hash(modification_file) if modification_file else None
@@ -1190,7 +1104,6 @@ class _ModificationCache:
 
             if cache_data["metadata"] == (
                 self.combination_length,
-                self.exclude_mutations,
                 self.modification_file_hash,
             ):
                 logger.debug("Cache metadata matches current configuration")
@@ -1211,8 +1124,7 @@ class _ModificationCache:
         """
         Read Unimod database to a DataFrame.
 
-        Args:
-            exclude_mutations (bool, optional): If True, modifications with the classification 'AA substitution' will be excluded. Defaults to False.
+        Entries classified as isotopic label or amino acid substitution are skipped.
         """
 
         # Load Unimod database
@@ -1251,9 +1163,7 @@ class _ModificationCache:
                 classification = specificity.classification.classification
 
                 # Skip based on classification
-                if classification == "Isotopic label":
-                    continue
-                if self.exclude_mutations and classification == "AA substitution":
+                if classification in ("Isotopic label", "AA substitution"):
                     continue
 
                 position = specificity.position_id
@@ -1353,14 +1263,13 @@ class _ModificationCache:
             self._generate_modifications_combinations_lists(self.combination_length)
         )
         logger.debug(
-            f"New cache metadata: \ncombination length {self.combination_length}, \nexclude_mutations {self.exclude_mutations},\nmodification file hash {self.modification_file_hash}",
+            f"New cache metadata: \ncombination length {self.combination_length}, \nmodification file hash {self.modification_file_hash}",
         )
         with open(self.cache_file, "wb") as f:
             pickle.dump(
                 {
                     "metadata": (
                         self.combination_length,
-                        self.exclude_mutations,
                         self.modification_file_hash,
                     ),
                     "modification_df": self.modification_df,

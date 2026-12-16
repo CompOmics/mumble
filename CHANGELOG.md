@@ -9,17 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - `metadata["candidate_type"]` and `metadata["candidate_name"]` on every PSM: the type of its
-  candidate (`modification`, `substitution` or `extension`, joined with `+` for mixed
-  combinations; `original` for the original PSM) and the names of its mass shifts.
+  candidate (`modification` or `extension`, joined with `+` for mixed combinations; `original`
+  for the original PSM) and the names of its mass shifts.
 - `metadata["mass_shift"]` and `metadata["unexplained_mass_shift"]` on original PSMs: the mass
   shift in Da, and `True` when the unmodified peptide fits at none of the `isotope_errors` and no
   candidate was generated. The candidates of an original PSM carry its `mass_shift`.
 
 ### Changed
-- The default modification list (`default_ptm_list.tsv`) includes 136 amino-acid substitutions
-  (`exclude_mutations` turns them off), Lactylation, the residues C (Carbamidomethyl,
-  Oxidation), M (Dioxidation) and K (Hex), and the C-terminal modifications Amidated, Methyl and
-  Cation:Na. It no longer includes 98 reagent and probe modifications (biotin, organophosphate
+- The default modification list (`default_ptm_list.tsv`) includes Lactylation, the residues C
+  (Carbamidomethyl, Oxidation), M (Dioxidation) and K (Hex), and the C-terminal modifications
+  Amidated, Methyl and Cation:Na. It no longer includes 98 reagent and probe modifications (biotin, organophosphate
   and labelling reagents, ubiquitin probes) or entries that are absent from the bundled Unimod
   database. Oxidation of M is not included; set it as a variable modification in the search.
 - `add_modified_psms` no longer returns a candidate whose peptidoform (charge included) is that of
@@ -29,9 +28,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   amino-acid combination (`aa_combinations`) on that side explains the same mass shift at the same
   isotope error, for example `[Carbamidomethyl]-PEPTIDE` when the protein has Gly before
   `PEPTIDE`. The decoy sites of that modification follow the remaining real sites.
-- An amino-acid substitution candidate is dropped when the original peptide or a modification
-  candidate has the same residue masses (e.g. `Asn->Asp` and `N[Deamidated]`); the modification
-  candidate is kept.
+
+### Removed
+- Amino-acid substitution candidates and the `exclude_mutations` option
+  (`--exclude-mutations`). Unimod entries classified as `AA substitution` are not used, also
+  when listed in a modification file.
 
 ### Fixed
 - The candidates of a PSM are returned in a fixed order: allowed residues in the order of the
@@ -42,20 +43,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   generated next to a Unimod modification of the same name (`GG`) (were skipped).
 - Amino-acid combinations are checked against all proteins of a PSM (was the first protein
   only), and each extended PSM keeps only the proteins that contain its sequence.
-- Decoy sites (`include_mumble_decoys`) are no longer generated for amino-acid substitutions
-  (was a copy of the unmodified peptide flagged as decoy site). A substitution placed on a
-  residue other than its source residue no longer yields a candidate.
 - A decoy site with the same residue masses as a real candidate is no longer generated (e.g. a
   decoy on the first residue next to an allowed N-terminal site).
-- An amino-acid substitution with several source residues (`Xle->Val` on L and I) is applied to
-  each of them (was only the last listed residue, so for example no Leu to Val candidates). The
-  target residue no longer requires a substitution with that residue as source in the
-  modification list.
 
 ### Documentation
-- README section "Candidate types": the three candidate types and the order of preference
-  between them (extension, modification, substitution) when they give the same or nearly the
-  same fragment ions.
+- README section "Candidate types": the two candidate types and the preference for an
+  extension over a modification when they give the same or nearly the same fragment ions.
 - README sections "Use with MS²Rescore" and "Output" (metadata keys), the settings for a
   standalone run whose output is rescored, and corrected CLI input description.
 

@@ -93,12 +93,6 @@ CLI_OPTIONS = {
         "default": 1,
         "show_default": True,
     },
-    "exclude_mutations": {
-        "is_flag": True,
-        "help": "If set, modifications with the classification 'AA substitution' will be excluded.",
-        "default": False,
-        "show_default": True,
-    },
     "config_file": {
         "type": click.Path(exists=True),
         "help": "Path to a config file",

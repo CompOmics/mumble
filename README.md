@@ -12,7 +12,7 @@
 ## Overview
 
 Mumble proposes explanations for the precursor mass shift of PSMs from an open or
-wide-tolerance search: Unimod modifications, amino acid substitutions and peptide extensions.
+wide-tolerance search: Unimod modifications and peptide extensions.
 For every PSM it writes one candidate PSM per explanation and per site.
 
 Mumble does not score the candidates or estimate a false discovery rate. Its output is a list
@@ -59,18 +59,16 @@ describes the full configuration, the output columns and the report.
 
 ## Candidate types
 
-Mumble explains a mass shift with three types of candidates, recorded in
+Mumble explains a mass shift with two types of candidates, recorded in
 `metadata["candidate_type"]`:
 
 - **extension**: the peptide extended by the residues next to it in the protein
   (`aa_combinations`, requires a `fasta_file`);
-- **modification**: a Unimod modification placed on an allowed residue or terminus;
-- **substitution**: an amino acid substitution. The default modification list includes them;
-  `exclude_mutations` turns them off.
+- **modification**: a Unimod modification placed on an allowed residue or terminus. Unimod
+  entries classified as amino acid substitution are not used.
 
-The order of preference between types is **extension, then modification, then
-substitution**. In the following cases, two candidates of different types give the same or
-nearly the same fragment ions, and only the preferred one is returned:
+An extension is preferred over a modification when both give the same or nearly the same
+fragment ions:
 
 - A single modification at a peptide end (the terminus or the end residue) with the mass of
   the residues next to the peptide in the protein is not returned when the extension by those
@@ -78,8 +76,6 @@ nearly the same fragment ions, and only the preferred one is returned:
   when the protein has Gly before `PEPTIDE`, because Carbamidomethyl and Gly have the same
   mass. Unimod modifications with an amino acid mass at a peptide end, such as GG (equal to
   Asn), are therefore reported as extensions when the protein has that residue there.
-- A substitution with the same residue masses as the original peptide or as a modification
-  candidate is not returned.
 
 With `include_mumble_decoys`, the decoy sites of a modification follow its remaining real
 sites.
@@ -126,7 +122,7 @@ get candidates as well.
 Here are the available options you can pass when running the command:
 
 - **`--psm-list`**: Path to the input file containing the PSM data, if not given as `INPUT_FILE`.
-- **`--modification-file`**: Path to a restriction list of modifications to use from Unimod. Defaults to `default_ptm_list.tsv` included with the package, which includes amino acid substitutions and leaves out Oxidation of M (set it as a variable modification in the search).
+- **`--modification-file`**: Path to a restriction list of modifications to use from Unimod. Defaults to `default_ptm_list.tsv` included with the package, which leaves out Oxidation of M (set it as a variable modification in the search).
 - **`--psm-file-type`**: Type of the input file to read with PSM_utils (e.g., `mzid`, `tsv`). Default is "infer".
 - **`--aa-combinations`**: Maximum number of amino acids that can be added to the N- or C-terminus of the peptide, as found in the protein sequence. Requires a `fasta_file`. Default is `0`.
 - **`--fasta-file`**: Path to a fasta file (for use with `aa_combinations`).
@@ -138,7 +134,6 @@ Here are the available options you can pass when running the command:
 - **`--isotope-errors`**: Precursor isotope error (number of 13C spacings) to consider when matching a mass shift. Repeat the option for several values, e.g. `--isotope-errors 0 --isotope-errors 1`. Default is `0`. The assigned value is written to `metadata["isotope_error"]`.
 - **`--include-original-psm`**: Flag to keep the original PSMs in the modified PSM list. Original PSMs and their candidates get the mass shift in Da of the original PSM in `metadata["mass_shift"]`, and original PSMs get `metadata["unexplained_mass_shift"]`, `True` when no candidate or isotope error explains it.
 - **`--combination-length`**: Maximum number of modifications per combination. All lower numbers will be included as well. Default is `1`.
-- **`--exclude-mutations`**: If set, no amino acid substitution candidates are generated (modifications with the Unimod classification 'AA substitution').
 - **`--config-file`**: Path to a config file for additional configuration parameters (e.g., custom modification sets, advanced settings).
 - **`--log-level`**: Set the logging level. Options: `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`. Default is `INFO`.
 - **`--clear-cache`**: Remove the modification cache file and exit early.
@@ -243,7 +238,7 @@ keys to the PSM metadata, written as `meta:<key>` columns in a TSV file:
 | Key | Description |
 |---|---|
 | `original_psm` | `True` for an original PSM, `False` for a candidate. |
-| `candidate_type` | `original`, `modification`, `substitution` or `extension`; joined with `+` for a combination of types. |
+| `candidate_type` | `original`, `modification` or `extension`; joined with `+` for a combination of types. |
 | `candidate_name` | Names of the mass shifts of the candidate (empty for an original PSM). Extensions are named with a `+` prefix, such as `+GG`. |
 | `isotope_error` | Isotope error at which the candidate explains the precursor mass. For an original PSM, the isotope error at which the unmodified peptide fits (`0` if it does not fit). |
 | `mass_shift` | With `include_original_psm`: the mass shift in Da between the precursor and the unmodified peptide of the original PSM, on the original PSM and its candidates. |
