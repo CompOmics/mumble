@@ -587,9 +587,6 @@ class _ModificationHandler:
             if not fasta_file:
                 raise ValueError("Fasta file is required to add amino acid combinations")
             self._add_amino_acid_combinations(add_aa_combinations)
-            self.protein_level_check = True
-        else:
-            self.protein_level_check = False
 
         self.name_to_mass_residue_dict = self._get_name_to_mass_residue_dict()
 
@@ -1032,7 +1029,6 @@ class _ModificationCache:
             combination_length (int, optional): Maximum number of modifications per combination. All lower numbers will be included as well. Defaults to 1.
         """
         self.combination_length = combination_length
-        self.modification_file = modification_file
         self.modification_file_hash = (
             self._calculate_file_hash(modification_file) if modification_file else None
         )
@@ -1319,11 +1315,6 @@ class _ModificationCache:
                 "modifications_names": self.modifications_names,
             }
         )
-
-        # Update class variables
-        self.monoisotopic_masses = self.monoisotopic_masses
-        self.modifications_names = self.modifications_names
-        self.modification_df = self.modification_df
 
     def _read_unimod_file(self, modification_file=None):
         """
