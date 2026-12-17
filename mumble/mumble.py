@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import pickle
+import tempfile
 import warnings
 from collections import namedtuple
 from copy import deepcopy
@@ -32,6 +33,8 @@ PROTON_MASS = 1.007276467  # (Da)
 # Amino acid combinations (protein-level extensions) are named "+" + residues, e.g. "+GG",
 # so they do not clash with Unimod names such as GG (ubiquitination remnant).
 AA_ADDITION_PREFIX = "+"
+# Version of the modification cache layout; part of the cache key
+CACHE_FORMAT = 2
 
 # suppress warnings from sqlalchemy
 warnings.filterwarnings("ignore", category=exc.SAWarning, message=".*will copy column.*")
@@ -57,7 +60,6 @@ class PSMHandler:
             add_aa_combinations=self.params["aa_combinations"],
             fasta_file=self.params["fasta_file"],
             combination_length=self.params["combination_length"],
-            exclude_mutations=self.params["exclude_mutations"],
             modification_file=self.params["modification_file"],
             isotope_errors=self.params["isotope_errors"],
         )
@@ -76,7 +78,6 @@ class PSMHandler:
         keys_with_defaults = {
             "mass_error": 0.02,
             "combination_length": 1,
-            "exclude_mutations": False,
             "aa_combinations": 0,
             "fasta_file": None,
             "psm_list": None,
@@ -182,21 +183,10 @@ class PSMHandler:
                             logger.warning(f"IndexError for {peptidoform} at {loc} with {mod}")
                             raise IndexError("Localisation is not in peptide")
 
-                        # If the modification is an amino acid substitution
-                        if mod in self.modification_handler.aa_sub_dict:
-                            if (
-                                aa == self.modification_handler.aa_sub_dict[mod][0]
-                            ):  # TODO named tuple so indexing is not necesary and more clear
-                                new_peptidoform.parsed_sequence[loc] = (
-                                    self.modification_handler.aa_sub_dict[mod][1],
-                                    None,
-                                )
-                        # If the modification is a standard modification
-                        else:
-                            new_peptidoform.parsed_sequence[loc] = (
-                                aa,
-                                [self.cached_process_tag_tokens(mod)],
-                            )
+                        new_peptidoform.parsed_sequence[loc] = (
+                            aa,
+                            [self.cached_process_tag_tokens(mod)],
+                        )
             new_peptidoforms.append(new_peptidoform)
         return new_peptidoforms
 
@@ -218,6 +208,97 @@ class PSMHandler:
         copy_psm.peptidoform = new_peptidoform
         return copy_psm
 
+    def _get_candidate_type(self, candidate) -> tuple[str, str]:
+        """
+        Classify a modification candidate.
+
+        Args:
+            candidate (Modification_candidate): Candidate from ``localize_mass_shift``
+
+        return:
+            tuple: Candidate type (``modification`` or ``extension``; the types of a
+            combination joined with ``+``) and the names of its mass shifts,
+            joined with ``,``.
+        """
+        types, names = set(), []
+        for loc, mod in candidate.Localised_mass_shifts:
+            if loc in ("prepeptide", "postpeptide"):
+                types.add("extension")
+                names.append(mod.removeprefix(AA_ADDITION_PREFIX))
+            else:
+                types.add("modification")
+                names.append(mod)
+        return "+".join(sorted(types)), ",".join(names)
+
+    @staticmethod
+    def _residue_mass_profile(peptidoform):
+        """
+        Mass of each residue including its modifications, terminal modifications included.
+
+        Args:
+            peptidoform (psm_utils.Peptidoform): Peptidoform object
+
+        return:
+            tuple | None: Residue masses rounded to 0.1 mDa, or None for unknown residues or
+            modifications without a mass.
+        """
+        try:
+            masses = [
+                std_aa_mass[aa] + sum(tag.mass for tag in mods or [])
+                for aa, mods in peptidoform.parsed_sequence
+            ]
+            masses[0] += sum(tag.mass for tag in peptidoform.properties["n_term"] or [])
+            masses[-1] += sum(tag.mass for tag in peptidoform.properties["c_term"] or [])
+        except (KeyError, AttributeError, TypeError):
+            return None
+        return tuple(round(m, 4) for m in masses)
+
+    def _merge_identical_candidates(self, psms) -> list:
+        """
+        Merge candidates that differ only in the name of their modifications.
+
+        Candidates with the same modified positions and the same mass on every residue, such as
+        GG and Dicarbamidomethyl on the same lysine, give identical fragment ions. Of each such
+        group the candidate with the lowest Unimod accessions is kept, with the names of the
+        whole group joined with ``/`` in ``metadata["candidate_name"]``. Candidates without a
+        residue mass profile are kept as they are.
+
+        Args:
+            psms (list): Candidate PSMs of one spectrum.
+
+        return:
+            list: One PSM per group, in the order of the first candidate of each group.
+        """
+        unimod_ids = self.modification_handler.unimod_ids
+
+        def accessions(psm):
+            names = psm["metadata"]["candidate_name"]
+            return tuple(unimod_ids.get(n, float("inf")) for n in names.split(",")), names
+
+        groups = {}
+        for i, psm in enumerate(psms):
+            profile = self._residue_mass_profile(psm.peptidoform)
+            key = (profile, self._modified_positions(psm.peptidoform)) if profile else ("", i)
+            groups.setdefault(key, []).append(psm)
+        merged = []
+        for group in groups.values():
+            kept = min(group, key=accessions)
+            names = [kept["metadata"]["candidate_name"]]
+            names += sorted({p["metadata"]["candidate_name"] for p in group} - set(names))
+            kept["metadata"]["candidate_name"] = "/".join(names)
+            merged.append(kept)
+        return merged
+
+    @staticmethod
+    def _modified_positions(peptidoform) -> tuple:
+        """Positions that carry a modification: residue indices, ``N-term`` and ``C-term``."""
+        positions = [i for i, (_, mods) in enumerate(peptidoform.parsed_sequence) if mods]
+        if peptidoform.properties["n_term"]:
+            positions.append("N-term")
+        if peptidoform.properties["c_term"]:
+            positions.append("C-term")
+        return tuple(positions)
+
     def _get_modified_peptidoforms(self, psm, include_original_psm=False) -> list:
         """
         Get modified peptidoforms derived from a single PSM.
@@ -236,12 +317,17 @@ class PSMHandler:
             # Isotope error at which the unmodified peptide explains the precursor, if any.
             original_isotope_error = self.modification_handler.get_original_isotope_error(psm)
             psm["metadata"]["isotope_error"] = str(original_isotope_error or 0)
+            mass_shift = self.modification_handler._get_mass_shift(psm)
+            psm["metadata"]["mass_shift"] = str(round(mass_shift, 6))
+            psm["metadata"]["candidate_type"] = "original"
+            psm["metadata"]["candidate_name"] = ""
             modified_peptidoforms.append(psm)
 
         include_mumble_decoys = self.params["include_mumble_decoys"]
         if include_mumble_decoys and include_original_psm:
             psm["metadata"]["mumble_decoy_site"] = False
 
+        real, decoys = [], []
         modification_tuple_list = self.modification_handler.localize_mass_shift(
             psm, include_decoy_sites=include_mumble_decoys
         )
@@ -270,9 +356,32 @@ class PSMHandler:
                     new_psm["metadata"]["isotope_error"] = str(
                         getattr(candidate, "isotope_error", 0)
                     )
+                    candidate_type, candidate_name = self._get_candidate_type(candidate)
+                    new_psm["metadata"]["candidate_type"] = candidate_type
+                    new_psm["metadata"]["candidate_name"] = candidate_name
                     if include_mumble_decoys:
                         new_psm["metadata"]["mumble_decoy_site"] = candidate.decoy_site
-                    modified_peptidoforms.append(new_psm)
+                    if getattr(candidate, "decoy_site", False):
+                        decoys.append(new_psm)
+                    else:
+                        real.append(new_psm)
+
+        real = self._merge_identical_candidates(real)
+        modified_peptidoforms.extend(real)
+        # A decoy site with the same residue masses as a real candidate (e.g. residue 1 next to
+        # an allowed N-terminal site) yields identical fragment ions and is not a decoy.
+        profiles = {self._residue_mass_profile(p.peptidoform) for p in [psm, *real]}
+        modified_peptidoforms.extend(
+            p
+            for p in self._merge_identical_candidates(decoys)
+            if self._residue_mass_profile(p.peptidoform) not in profiles
+        )
+
+        if include_original_psm:
+            # The original PSM is the only one returned when no candidate was found.
+            psm["metadata"]["unexplained_mass_shift"] = (
+                original_isotope_error is None and len(modified_peptidoforms) == 1
+            )
 
         return modified_peptidoforms
 
@@ -345,26 +454,75 @@ class PSMHandler:
 
             task = progress.add_task("Processing PSMs...", total=len(parsed_psm_list))
             for psm in parsed_psm_list:
-                if (psm.is_decoy) & (not include_decoy_psm):
+                if psm.is_decoy and not include_decoy_psm:
                     progress.update(task, advance=1)
                     continue
                 new_psms = self._get_modified_peptidoforms(
                     psm, include_original_psm=include_original_psm
                 )
                 if new_psms:
-                    total_new_psms += (
-                        len(new_psms) if not include_original_psm else len(new_psms) - 1
-                    )
                     mass_shifted_psms += 1
                     new_psm_list.extend(new_psms)
                 progress.update(task, advance=1)
 
+        n_before = len(new_psm_list)
+        new_psm_list = self._drop_duplicate_candidates(new_psm_list, parsed_psm_list)
+        logger.info(
+            f"Dropped {n_before - len(new_psm_list)} candidates identical to an input PSM or to "
+            "another candidate of the same spectrum"
+        )
+        total_new_psms = sum(not p["metadata"].get("original_psm") for p in new_psm_list)
         if total_new_psms != 0:
             logger.info(f"Added a total of {total_new_psms} on {mass_shifted_psms} different PSMs")
         else:
             logger.warning("No modified PSMs found, ensure open modification search was enabled")
 
         return PSMList(psm_list=new_psm_list)
+
+    @staticmethod
+    def _drop_duplicate_candidates(new_psms, input_psms) -> list:
+        """
+        Remove candidates that repeat a PSM of the same spectrum.
+
+        A candidate is dropped when its peptidoform (charge included) is that of an input PSM of
+        the same spectrum, for example a shorter input PSM extended to the sequence of another
+        input PSM. Of identical candidates of one spectrum one is kept: a real candidate before a
+        decoy site, then the candidate derived from the best-ranked input PSM. Targets and decoys
+        are compared separately.
+
+        Args:
+            new_psms (list): PSMs from ``_get_modified_peptidoforms``, with or without the
+                original PSMs.
+            input_psms (iterable): The input PSMs.
+
+        return:
+            list: ``new_psms`` without the dropped candidates, in the same order.
+        """
+
+        def key(psm):
+            return (psm.run, psm.collection, psm.spectrum_id, psm.is_decoy, str(psm.peptidoform))
+
+        input_keys = {key(psm) for psm in input_psms}
+        best = {}
+        for i, psm in enumerate(new_psms):
+            if psm["metadata"].get("original_psm"):
+                continue
+            k = key(psm)
+            if k in input_keys:
+                continue
+            order = (
+                bool(psm["metadata"].get("mumble_decoy_site", False)),
+                psm.rank if psm.rank is not None else float("inf"),
+                i,
+            )
+            if k not in best or order < best[k]:
+                best[k] = order
+        keep = {order[-1] for order in best.values()}
+        return [
+            psm
+            for i, psm in enumerate(new_psms)
+            if i in keep or psm["metadata"].get("original_psm")
+        ]
 
     def _parse_psm_list(
         self, psm_list, psm_file_type="infer", modification_mapping=None
@@ -446,7 +604,6 @@ class _ModificationHandler:
         add_aa_combinations=0,
         fasta_file=None,
         combination_length=1,
-        exclude_mutations=False,
         modification_file=None,
         isotope_errors=(0,),
     ) -> None:
@@ -458,13 +615,10 @@ class _ModificationHandler:
             add_aa_combinations (int, optional): Number of amino acid combinations to add as modification. Defaults to 0.
             fasta_file (str, optional): Path to the fasta file. Defaults to None.
             combination_length (int, optional): Maximum number of modifications per combination. All lower numbers will be included as well. Dfeaults to 1.
-            exclude_mutations (bool, optional): If True, modifications with the classification 'AA substitution' will be excluded. Defaults to False.
             isotope_errors (iterable of int, optional): Precursor isotope errors (number of 13C spacings) to consider when matching a mass shift. Defaults to (0,).
         """
-        # TODO add amino acid variations (mutation) as flag
         self.cache = _ModificationCache(
             combination_length=combination_length,
-            exclude_mutations=exclude_mutations,
             modification_file=modification_file,
         )
         self.cache.load_cache()
@@ -484,12 +638,13 @@ class _ModificationHandler:
             if not fasta_file:
                 raise ValueError("Fasta file is required to add amino acid combinations")
             self._add_amino_acid_combinations(add_aa_combinations)
-            self.protein_level_check = True
-        else:
-            self.protein_level_check = False
 
         self.name_to_mass_residue_dict = self._get_name_to_mass_residue_dict()
-        self.aa_sub_dict = self._get_aa_sub_dict()
+        self.unimod_ids = {
+            name: int(uid)
+            for name, uid in zip(self.modification_df["name"], self.modification_df["unimod_id"])
+            if pd.notna(uid)
+        }
 
         self.mass_error = mass_error
         # Precursor isotope errors: for each k the shift minus k 13C spacings is also matched.
@@ -515,7 +670,7 @@ class _ModificationHandler:
 
     def get_localisation(
         self, psm, modification_name, residue_list, restrictions
-    ) -> set[namedtuple]:
+    ) -> list[namedtuple]:
         """
         Localise a given modification in a peptide
 
@@ -526,7 +681,8 @@ class _ModificationHandler:
             restrictions (list): List of restrictions
 
             return:
-                list: List of localised_mass_shift
+                list: List of localised_mass_shift without duplicates, in the order of
+                ``residue_list`` and, per residue, of position in the peptide
         """
         loc_list = []
         Localised_mass_shift = namedtuple("Localised_mass_shift", ["loc", "modification"])
@@ -574,8 +730,8 @@ class _ModificationHandler:
                     ]
                 )
 
-        # remove duplicate locations
-        return set(loc_list)
+        # remove duplicate locations, keeping the first occurrence
+        return list(dict.fromkeys(loc_list))
 
     @staticmethod
     def get_decoy_localisation(psm, modification_name, residue_list, n_sites) -> list:
@@ -638,6 +794,10 @@ class _ModificationHandler:
 
     def localize_mass_shift(self, psm, include_decoy_sites=False) -> list[namedtuple]:
         """Give potential localisations of a mass shift in a peptide
+
+        A single modification at a peptide end is not returned when an amino acid combination
+        on that side explains the same mass shift at the same isotope error: extensions are
+        preferred over modifications.
 
         Args:
             psm (psm_utils.PSM): PSM object
@@ -711,12 +871,35 @@ class _ModificationHandler:
             cache[cache_key] = result
             return result
 
+        # A modification at a peptide end with the mass of the residues next to the peptide in
+        # the protein gives nearly the same fragment ions as the extension by those residues;
+        # only the extension is kept.
+        extension_sides = {
+            (loc.loc, isotope_error)
+            for combination, isotope_error in potential_modifications
+            if len(combination) == 1 and combination[0].startswith(AA_ADDITION_PREFIX)
+            for loc in get_single_mod_localizations(combination[0], psm)
+        }
+        last_residue = len(psm.peptidoform.parsed_sequence) - 1
+
+        def drop_end_sites(localizations, isotope_error):
+            ends = set()
+            if ("prepeptide", isotope_error) in extension_sides:
+                ends |= {"N-term", 0}
+            if ("postpeptide", isotope_error) in extension_sides:
+                ends |= {"C-term", last_residue}
+            return [loc for loc in localizations if loc.loc not in ends]
+
         feasible_modifications_candidates = []
         for combination, isotope_error in potential_modifications:
             # Get localizations for each modification in the combination
             individual_localizations = [
                 get_single_mod_localizations(mod, psm) for mod in combination
             ]
+            if len(combination) == 1:
+                individual_localizations = [
+                    drop_end_sites(individual_localizations[0], isotope_error)
+                ]
 
             # Combine localizations
             feasible_modifications_candidates.extend(
@@ -724,7 +907,7 @@ class _ModificationHandler:
                 for candidate in combine_localizations(individual_localizations)
             )
 
-            # Decoy sites: single modifications only, one decoy per real site
+            # Decoy sites: single modifications only, one decoy per real site.
             if include_decoy_sites and len(combination) == 1:
                 mod = combination[0]
                 decoys = self.get_decoy_localisation(
@@ -795,27 +978,6 @@ class _ModificationHandler:
         if left <= right and left < len(arr) and right >= 0:
             return (left, right)
         return ()
-
-    def _get_aa_sub_dict(self):
-        """
-        Get dictionary with name as key and mass and residue as value.
-
-        return:
-            dict: Dictionary with name as key and mass and residue as value
-        """
-
-        aa_sub_df = self.modification_df[
-            self.modification_df["classification"] == "AA substitution"
-        ]
-        aa_dict = {
-            name.split("->")[0]: residue
-            for name, residue in zip(aa_sub_df["name"], aa_sub_df["residue"])
-        }
-        aa_sub_dict = {
-            name: (residue, aa_dict[name.split("->")[1]])
-            for name, residue in zip(aa_sub_df["name"], aa_sub_df["residue"])
-        }
-        return aa_sub_dict
 
     def _add_amino_acid_combinations(self, number_of_aa=1):
         """
@@ -915,19 +1077,14 @@ class _ModificationHandler:
 class _ModificationCache:
     """Class that handles the cache for modifications."""
 
-    def __init__(
-        self, combination_length=1, exclude_mutations=False, modification_file=None
-    ) -> None:
+    def __init__(self, combination_length=1, modification_file=None) -> None:
         """
         Constructor of the class.
 
         Args:
             combination_length (int, optional): Maximum number of modifications per combination. All lower numbers will be included as well. Defaults to 1.
-            exclude_mutations (bool, optional): If True, modifications with the classification 'AA substitution' will be excluded. Defaults to False.
         """
         self.combination_length = combination_length
-        self.exclude_mutations = exclude_mutations
-        self.modification_file = modification_file
         self.modification_file_hash = (
             self._calculate_file_hash(modification_file) if modification_file else None
         )
@@ -938,20 +1095,26 @@ class _ModificationCache:
         self.modifications_names = []
         self.modification_df = None
 
-        # get cache file path
-        self.cache_file = self._get_cache_file_path()
+        key = hashlib.sha256(repr(self._cache_metadata()).encode()).hexdigest()[:16]
+        self.cache_file = os.path.join(self._get_cache_dir(), f"modifications_cache_{key}.pkl")
 
     @classmethod
     def _remove_cache(cls):
         """
-        Remove the cache file for modifications.
+        Remove the modification cache files of all setups.
         """
-        cache_file = cls._get_cache_file_path()
-        if os.path.exists(cache_file):
-            os.remove(cache_file)
-            logger.info("Modification cache removed.")
+        cache_dir = cls._get_cache_dir()
+        cache_files = [
+            f
+            for f in os.listdir(cache_dir)
+            if f.startswith("modifications_cache") and f.endswith(".pkl")
+        ]
+        for f in cache_files:
+            os.remove(os.path.join(cache_dir, f))
+        if cache_files:
+            logger.info(f"Removed {len(cache_files)} modification cache file(s).")
         else:
-            logger.warning("Modification cache file does not exist.")
+            logger.warning("No modification cache files found.")
 
     def load_cache(self, force_reload=False):
         """
@@ -963,16 +1126,19 @@ class _ModificationCache:
         self._load_or_generate_data(force_reload=force_reload)
 
     @classmethod
-    def _get_cache_file_path(cls):
+    def _get_cache_dir(cls):
         """
-        Get path to cache file for combinations of modifications.
+        Get the folder of the modification cache files.
+
+        Each setup (mumble version, combination length and modification file) has its own cache
+        file in this folder.
 
         return:
-            str: path to cache file
+            str: path to the cache folder
         """
         cache_dir = platformdirs.user_cache_dir(appname="mumble")
         os.makedirs(cache_dir, exist_ok=True)
-        return os.path.join(cache_dir, "modifications_cache.pkl")
+        return cache_dir
 
     @staticmethod
     def _calculate_file_hash(file_path: str) -> str:
@@ -995,34 +1161,49 @@ class _ModificationCache:
         """Load data from cache or generate and save it if cache doesn't exist."""
         if os.path.exists(self.cache_file) and not force_reload:
             logger.info("Checking cache")
-            with open(self.cache_file, "rb") as f:
-                cache_data = pickle.load(f)
-
-            if cache_data["metadata"] == (
-                self.combination_length,
-                self.exclude_mutations,
-                self.modification_file_hash,
-            ):
-                logger.debug("Cache metadata matches current configuration")
-                try:
-                    logger.info("Using cached modification data")
-                    self.modification_df = cache_data["modification_df"]
-                    self.monoisotopic_masses = cache_data["monoisotopic_masses"]
-                    self.modifications_names = cache_data["modifications_names"]
-                except KeyError:
-                    logger.info("Cached data invalid or incomplete, regenerating cache")
-                    self._regenerate_and_save_cache()
-            else:
+            try:
+                with open(self.cache_file, "rb") as f:
+                    cache_data = pickle.load(f)
+                metadata = cache_data["metadata"]
+                modification_df = cache_data["modification_df"]
+                monoisotopic_masses = cache_data["monoisotopic_masses"]
+                modifications_names = cache_data["modifications_names"]
+            except (
+                OSError,
+                EOFError,
+                pickle.UnpicklingError,
+                ImportError,
+                AttributeError,
+                TypeError,
+                ValueError,
+                IndexError,
+                KeyError,
+            ) as e:
+                logger.info(f"Cache unreadable ({type(e).__name__}), regenerating")
                 self._regenerate_and_save_cache()
+                return
+            if metadata != self._cache_metadata():
+                logger.info("Cache does not match current configuration, regenerating")
+                self._regenerate_and_save_cache()
+                return
+            logger.info("Using cached modification data")
+            self.modification_df = modification_df
+            self.monoisotopic_masses = monoisotopic_masses
+            self.modifications_names = modifications_names
         else:
             self._regenerate_and_save_cache()
+
+    def _cache_metadata(self) -> tuple:
+        """Return the key that a cache file must match to be reused."""
+        from mumble import __version__
+
+        return (__version__, CACHE_FORMAT, self.combination_length, self.modification_file_hash)
 
     def get_unimod_database(self):
         """
         Read Unimod database to a DataFrame.
 
-        Args:
-            exclude_mutations (bool, optional): If True, modifications with the classification 'AA substitution' will be excluded. Defaults to False.
+        Entries classified as isotopic label or amino acid substitution are skipped.
         """
 
         # Load Unimod database
@@ -1061,9 +1242,7 @@ class _ModificationCache:
                 classification = specificity.classification.classification
 
                 # Skip based on classification
-                if classification == "Isotopic label":
-                    continue
-                if self.exclude_mutations and classification == "AA substitution":
+                if classification in ("Isotopic label", "AA substitution"):
                     continue
 
                 position = specificity.position_id
@@ -1080,6 +1259,7 @@ class _ModificationCache:
                 # Append modification details
                 modifications.append(
                     {
+                        "unimod_id": unimod_id,
                         "name": name,
                         "monoisotopic_mass": monoisotopic_mass,
                         "classification": classification,
@@ -1092,6 +1272,7 @@ class _ModificationCache:
         self.modification_df = pd.DataFrame(
             modifications,
             columns=[
+                "unimod_id",
                 "name",
                 "monoisotopic_mass",
                 "classification",
@@ -1155,6 +1336,25 @@ class _ModificationCache:
         else:
             return [], []
 
+    def _write_cache(self, cache_data: dict) -> None:
+        """
+        Write the cache to a temporary file in the cache folder and move it into place.
+
+        When the cache file is in use by another process (``PermissionError`` on Windows), a
+        warning is logged and the existing cache file is kept. The temporary file is always removed.
+        """
+        fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(self.cache_file), suffix=".tmp")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                pickle.dump(cache_data, f)
+            try:
+                os.replace(tmp_path, self.cache_file)
+            except PermissionError:
+                logger.warning(f"{self.cache_file} is in use, modification cache not updated")
+        finally:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+
     def _regenerate_and_save_cache(self) -> None:
         """Regenerate data and save it to the cache."""
         logger.info("Generating new cache data")
@@ -1163,27 +1363,16 @@ class _ModificationCache:
             self._generate_modifications_combinations_lists(self.combination_length)
         )
         logger.debug(
-            f"New cache metadata: \ncombination length {self.combination_length}, \nexclude_mutations {self.exclude_mutations},\nmodification file hash {self.modification_file_hash}",
+            f"New cache metadata: \ncombination length {self.combination_length}, \nmodification file hash {self.modification_file_hash}",
         )
-        with open(self.cache_file, "wb") as f:
-            pickle.dump(
-                {
-                    "metadata": (
-                        self.combination_length,
-                        self.exclude_mutations,
-                        self.modification_file_hash,
-                    ),
-                    "modification_df": self.modification_df,
-                    "monoisotopic_masses": self.monoisotopic_masses,
-                    "modifications_names": self.modifications_names,
-                },
-                f,
-            )
-
-        # Update class variables
-        self.monoisotopic_masses = self.monoisotopic_masses
-        self.modifications_names = self.modifications_names
-        self.modification_df = self.modification_df
+        self._write_cache(
+            {
+                "metadata": self._cache_metadata(),
+                "modification_df": self.modification_df,
+                "monoisotopic_masses": self.monoisotopic_masses,
+                "modifications_names": self.modifications_names,
+            }
+        )
 
     def _read_unimod_file(self, modification_file=None):
         """

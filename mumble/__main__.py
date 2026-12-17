@@ -93,12 +93,6 @@ CLI_OPTIONS = {
         "default": 1,
         "show_default": True,
     },
-    "exclude_mutations": {
-        "is_flag": True,
-        "help": "If set, modifications with the classification 'AA substitution' will be excluded.",
-        "default": False,
-        "show_default": True,
-    },
     "config_file": {
         "type": click.Path(exists=True),
         "help": "Path to a config file",
@@ -125,7 +119,7 @@ CLI_OPTIONS = {
     "--clear-cache/--no-clear-cache",
     is_flag=True,
     default=False,
-    help="Remove the modification cache file and exit early.",
+    help="Remove the modification cache files of all setups and exit early.",
 )
 def main(clear_cache, **kwargs):
     """

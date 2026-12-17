@@ -1,5 +1,6 @@
 import os
 from collections import namedtuple
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pandas as pd
@@ -10,7 +11,14 @@ from pyteomics import proforma
 from pyteomics.fasta import IndexedFASTA
 from pyteomics.mass import std_aa_mass
 
-from mumble.mumble import C13_SPACING, PROTON_MASS, PSMHandler, _ModificationHandler
+from mumble import __version__
+from mumble.mumble import (
+    C13_SPACING,
+    PROTON_MASS,
+    PSMHandler,
+    _ModificationCache,
+    _ModificationHandler,
+)
 
 # Define named tuples globally
 Localised_mass_shift = namedtuple("Localised_mass_shift", ["loc", "modification"])
@@ -30,6 +38,7 @@ class TestPSMHandler:
         )
 
         mod_handler = MagicMock(spec=_ModificationHandler)
+        mod_handler.unimod_ids = {}
         psm_handler = PSMHandler(aa_combinations=0, fasta_file=None, mass_error=0.02)
         psm_handler.modification_handler = mod_handler
 
@@ -64,9 +73,7 @@ class TestPSMHandler:
         assert locations == ["N-term", 1, 4]
 
     def test_return_mass_shifted_peptidoform(self, setup_psmhandler):
-        psm_handler, mod_handler, psm = setup_psmhandler
-
-        mod_handler.aa_sub_dict = {"His->Ala": ("H", "A")}
+        psm_handler, _, psm = setup_psmhandler
 
         new_peptidoform_1_list = psm_handler._return_mass_shifted_peptidoform(
             [
@@ -78,21 +85,11 @@ class TestPSMHandler:
             ],
             psm.peptidoform,
         )
-        new_peptidoform_2_list = psm_handler._return_mass_shifted_peptidoform(
-            [
-                Modification_candidate(
-                    Localised_mass_shifts=[Localised_mass_shift(loc=3, modification="His->Ala")]
-                )
-            ],
-            psm.peptidoform,
-        )
 
         assert new_peptidoform_1_list is not None
         assert new_peptidoform_1_list[0].properties["c_term"] == [
             proforma.process_tag_tokens("Ahx2+Hsl")
         ]
-        assert new_peptidoform_2_list is not None
-        assert new_peptidoform_2_list[0] == Peptidoform("ART[Deoxy]AR")
 
     def test_create_new_psm(self, setup_psmhandler):
         psm_handler, _, psm = setup_psmhandler
@@ -105,8 +102,6 @@ class TestPSMHandler:
 
     def test_get_modified_peptidoforms(self, setup_psmhandler):
         psm_handler, mod_handler, psm = setup_psmhandler
-
-        mod_handler.aa_sub_dict = {"His->Ala": ("H", "A")}
 
         # test 2 seprate Modification_candidate
         mod_handler.localize_mass_shift.return_value = [
@@ -164,9 +159,7 @@ class TestPSMHandler:
 
     def test_tool_combination_length_1(self, setup_psm):
 
-        psm_handler = PSMHandler(
-            combination_length=1, exclude_mutations=False, all_unimod_modifications=True
-        )
+        psm_handler = PSMHandler(combination_length=1, all_unimod_modifications=True)
 
         # retrigger get_unimod_database
         psm_handler.modification_handler.cache.load_cache(force_reload=True)
@@ -175,9 +168,7 @@ class TestPSMHandler:
         result_psm_list = psm_handler.get_modified_peptidoforms_list(psm)
 
         # order of PSMs/peptidoforms doesn't matter
-        expected_Peptidoforms = frozenset(
-            [Peptidoform("VTFTETPEDGSKW/2"), Peptidoform("VTFTETPEN[Deamidated]GSKW/2")]
-        )
+        expected_Peptidoforms = frozenset([Peptidoform("VTFTETPEN[Deamidated]GSKW/2")])
         result_Peptidoforms = frozenset(psm.peptidoform for psm in result_psm_list)
 
         # original psm should not be returned by default
@@ -196,33 +187,10 @@ class TestPSMHandler:
         result_psm_list = psm_handler.get_modified_peptidoforms_list(psm)
         result_peptidoforms = [result_psm.peptidoform for result_psm in result_psm_list]
 
-        # all expected peptidoforms with 1 mod
-        expected_single_mod_Peptidoforms = [
-            Peptidoform("VTFTETPEDGSKW/2"),
+        assert result_peptidoforms == [
             Peptidoform("VTFTETPEN[Deamidated]GSKW/2"),
+            Peptidoform("VTFTETP[Pro->HAVA]EN[Ammonia-loss]GSKW/2"),
         ]
-
-        # some of the expected peptidoforms with 2 mods
-        expected_double_mod_Peptidoforms = [
-            Peptidoform("VTFTETPESGSRW/2"),
-            Peptidoform("VTFTETPE[Oxidation]NGSIW/2"),
-            Peptidoform("VTFTNTPENGSK[Oxidation]W/2"),
-            Peptidoform("VTFTETP[Pro->HAVA]EPGSKW/2"),
-            Peptidoform("VTFT[Oxidation]ETPEVGSKW/2"),
-            Peptidoform("VT[Methyl]FTETPETGSKW/2"),
-        ]
-
-        # check every peptidoform is unique, PSM non hashable so set(result_psm_list) results in error
-        assert len(result_peptidoforms) == len(set(result_peptidoforms))
-
-        assert len(result_psm_list) == 186
-
-        assert all(
-            peptidoform in result_peptidoforms for peptidoform in expected_single_mod_Peptidoforms
-        )
-        assert all(
-            peptidoform in result_peptidoforms for peptidoform in expected_double_mod_Peptidoforms
-        )
 
     def test_tool_include_original_psm(self, setup_psm):
         # psm_handler = setup_psmhandler[0]
@@ -235,7 +203,7 @@ class TestPSMHandler:
         )
 
         assert psm in result_psm_list
-        assert len(result_psm_list) == 3
+        assert len(result_psm_list) == 2
 
 
 class TestModificationHandler:
@@ -268,9 +236,7 @@ class TestModificationHandler:
     @pytest.fixture
     def get_cache_paths(self):
         cache_dir = "modification_cache"
-        cache_file_path = os.path.join(
-            cache_dir, "length_1_exclude_mutations_False.pkl"
-        )  # just for testing
+        cache_file_path = os.path.join(cache_dir, "length_1.pkl")  # just for testing
         return cache_dir, cache_file_path
 
     def test_get_unimod_database(self, setup_modhandler):
@@ -309,15 +275,14 @@ class TestModificationHandler:
         # Mock the check_protein_level method
         mod_handler.check_protein_level = MagicMock(return_value=[("prepeptide", "mod1")])
 
-        # Expected output
-        expected_output = {
+        # Expected output: no duplicates, in the order of residue_list and position
+        expected_output = [
             Localised_mass_shift(2, "mod1"),
             Localised_mass_shift(5, "mod1"),  # R in the sequence
-            Localised_mass_shift("N-term", "mod1"),  # N-term modification
+            Localised_mass_shift("N-term", "mod1"),  # N-term modification (also Q at N-term)
             Localised_mass_shift("C-term", "mod1"),  # C-term modification
-            Localised_mass_shift("N-term", "mod1"),  # Q in the sequence
             Localised_mass_shift("prepeptide", "mod1"),  # protein level modification
-        }
+        ]
 
         # Call the method
         result = mod_handler.get_localisation(psm, modification_name, residue_list, restrictions)
@@ -336,7 +301,7 @@ class TestModificationHandler:
         restrictions = ["N-term"]
 
         # Expected output
-        expected_output = set()
+        expected_output = []
 
         # Call the method
         result = mod_handler.get_localisation(psm, modification_name, residue_list, restrictions)
@@ -776,7 +741,6 @@ class TestModificationHandler:
             aa_combinations=0,
             fasta_file=None,
             mass_error=0.02,
-            exclude_mutations=True,
             combination_length=1,
             all_unimod_modifications=True,
         )
@@ -816,7 +780,6 @@ class TestModificationHandler:
             aa_combinations=0,
             fasta_file=None,
             mass_error=0.02,
-            exclude_mutations=True,
             combination_length=2,
             all_unimod_modifications=True,
         )
@@ -825,7 +788,7 @@ class TestModificationHandler:
             psm_list_unmapped_psms, include_original_psm=False, include_decoy_psm=False
         )
 
-        assert len(mapped_psms) == 418
+        assert len(mapped_psms) == 313  # isobars at the same positions are merged
 
 
 class TestMumbleDecoySites:
@@ -854,6 +817,62 @@ class TestMumbleDecoySites:
         for p in real:
             residue = str(p.peptidoform).split("[Phospho]")[0][-1]
             assert residue in allowed or "[Phospho]-" in str(p.peptidoform), str(p.peptidoform)
+
+    def test_decoy_with_real_residue_masses_is_dropped(self, tmp_path):
+        from psm_utils import PSM
+
+        mod_file = tmp_path / "mods.tsv"
+        mod_file.write_text("name\tresidue\nPEITC\tK\nPEITC\tN-term\n")
+        handler = PSMHandler(
+            include_mumble_decoys=True, include_original_psm=True, modification_file=str(mod_file)
+        )
+        shift = handler.modification_handler.name_to_mass_residue_dict["PEITC"].mass
+        pf = Peptidoform("ALGVLAQLIW/2")  # no K: the N-terminus is the only real site
+        psm = PSM(
+            peptidoform=pf,
+            spectrum_id="1",
+            precursor_mz=(pf.theoretical_mass + shift + 2 * PROTON_MASS) / 2,
+        )
+        psms = handler.get_modified_peptidoforms_list(psm, include_original_psm=True)
+        candidates = {str(p.peptidoform): p["metadata"]["mumble_decoy_site"] for p in psms[1:]}
+
+        assert candidates == {"[PEITC]-ALGVLAQLIW/2": False}  # A[PEITC] would be its fragment twin
+
+    def test_isobaric_candidates_are_merged(self, tmp_path):
+        from psm_utils import PSM
+
+        mod_file = tmp_path / "mods.tsv"
+        mod_file.write_text(
+            "unimod_id\tname\tresidue\n121\tGG\tK\n1290\tDicarbamidomethyl\tK\n"
+            "1290\tDicarbamidomethyl\tH\n"
+        )
+        handler = PSMHandler(
+            include_mumble_decoys=True, include_original_psm=True, modification_file=str(mod_file)
+        )
+        shift = handler.modification_handler.name_to_mass_residue_dict["GG"].mass
+        pf = Peptidoform("SLKEFHLR/2")
+        psm = PSM(
+            peptidoform=pf,
+            spectrum_id="1",
+            precursor_mz=(pf.theoretical_mass + shift + 2 * PROTON_MASS) / 2,
+        )
+        psms = handler.get_modified_peptidoforms_list(psm, include_original_psm=True)
+        real = {
+            str(p.peptidoform): p["metadata"]["candidate_name"]
+            for p in psms[1:]
+            if not p["metadata"]["mumble_decoy_site"]
+        }
+        decoys = [str(p.peptidoform) for p in psms[1:] if p["metadata"]["mumble_decoy_site"]]
+
+        # both are allowed on K: one candidate; only Dicarbamidomethyl is allowed on H
+        assert real == {
+            "SLK[GG]EFHLR/2": "GG/Dicarbamidomethyl",
+            "SLKEFH[Dicarbamidomethyl]LR/2": "Dicarbamidomethyl",
+        }
+        # no decoy site has the residue masses of a real candidate or of another decoy
+        profiles = [handler._residue_mass_profile(Peptidoform(p)) for p in decoys]
+        assert len(set(profiles)) == len(profiles)
+        assert not any(p.startswith(("SLK[", "SLKEFH[")) for p in decoys)
 
     def test_flag_off_leaves_metadata_untouched(self):
         from psm_utils import PSM
@@ -907,6 +926,40 @@ class TestIsotopeErrors:
         assert psms[0]["metadata"]["isotope_error"] == "1"
 
 
+def test_candidate_type_and_unexplained_mass_shift_metadata(tmp_path):
+    from psm_utils import PSM
+
+    modification_file = tmp_path / "modifications.tsv"
+    modification_file.write_text(
+        "unimod_id\tname\tresidue\n34\tMethyl\tK\n571\tGly->Ala\tG\n544\tAla->Gly\tA\n"
+    )
+    handler = PSMHandler(include_original_psm=True, modification_file=str(modification_file))
+
+    def run(shift):
+        pf = Peptidoform("ARTKQTARKSTGGKAPR/2")
+        psm = PSM(
+            peptidoform=pf,
+            spectrum_id="1",
+            precursor_mz=(pf.theoretical_mass + shift) / 2 + PROTON_MASS,
+        )
+        psms = handler.get_modified_peptidoforms_list(psm, include_original_psm=True)
+        return psms[0]["metadata"], {
+            (p["metadata"]["candidate_type"], p["metadata"]["candidate_name"]) for p in psms[1:]
+        }
+
+    # Gly to Ala in the modification file is an amino acid substitution and is not used
+    original, candidates = run(14.01565)
+    assert original["candidate_type"] == "original"
+    assert original["unexplained_mass_shift"] is False
+    assert candidates == {("modification", "Methyl")}
+
+    # No candidate and no isotope error explains the shift
+    original, candidates = run(0.5)
+    assert not candidates
+    assert original["unexplained_mass_shift"] is True
+    assert float(original["mass_shift"]) == pytest.approx(0.5, abs=1e-4)
+
+
 def test_amino_acid_combination_matches_mass_shift(tmp_path):
     from psm_utils import PSM
 
@@ -921,9 +974,10 @@ def test_amino_acid_combination_matches_mass_shift(tmp_path):
         precursor_mz=(pf.theoretical_mass + std_aa_mass["W"] + 2 * 1.007276) / 2,
     )
     psms = handler.get_modified_peptidoforms_list(psm, include_original_psm=True)
-    assert any(p.peptidoform.sequence == "WPEPTIDEK" for p in psms), [
-        str(p.peptidoform) for p in psms
-    ]
+    extended = [p for p in psms if p.peptidoform.sequence == "WPEPTIDEK"]
+    assert extended, [str(p.peptidoform) for p in psms]
+    assert extended[0]["metadata"]["candidate_type"] == "extension"
+    assert extended[0]["metadata"]["candidate_name"] == "W"
 
 
 def test_amino_acid_combination_and_unimod_gg_both_generated(tmp_path):
@@ -942,7 +996,7 @@ def test_amino_acid_combination_and_unimod_gg_both_generated(tmp_path):
     )
     peptidoforms = {str(p.peptidoform) for p in handler.get_modified_peptidoforms_list(psm)}
     assert "GGPEPTIDEK/2" in peptidoforms
-    assert "PEPTIDEK[GG]/2" in peptidoforms
+    assert "PEPTIDEK[GG]/2" in peptidoforms  # merged with its isobar Dicarbamidomethyl
     assert not any("+" in p for p in peptidoforms)
 
 
@@ -966,5 +1020,204 @@ def test_amino_acid_combination_splits_proteins(tmp_path):
     assert proteins["PEPTIDEKW"] == ["P2"]
 
 
+def test_duplicate_candidates_of_a_spectrum_are_dropped(tmp_path):
+    from psm_utils import PSM
+
+    fasta = tmp_path / "proteins.fasta"
+    fasta.write_text(">P1\nMAHTFEVTGQETVAQIKR\n>P2\nAAAAK\n")
+    handler = PSMHandler(aa_combinations=1, fasta_file=str(fasta), include_original_psm=True)
+    full = Peptidoform("HTFEVTGQETVAQIK/2")
+    precursor_mz = (full.theoretical_mass + 2 * PROTON_MASS) / 2
+
+    def psm(sequence, spectrum_id, rank):
+        return PSM(
+            peptidoform=Peptidoform(f"{sequence}/2"),
+            spectrum_id=spectrum_id,
+            run="run1",
+            rank=rank,
+            is_decoy=False,
+            protein_list=["P1"],
+            precursor_mz=precursor_mz,
+        )
+
+    # Spectrum 1: both truncated PSMs extend to the rank-1 PSM. Spectrum 2: they extend to the
+    # same new candidate.
+    psm_list = PSMList(
+        psm_list=[
+            psm("HTFEVTGQETVAQIK", "1", 1),
+            psm("TFEVTGQETVAQIK", "1", 2),
+            psm("HTFEVTGQETVAQI", "1", 3),
+            psm("TFEVTGQETVAQIK", "2", 1),
+            psm("HTFEVTGQETVAQI", "2", 2),
+        ]
+    )
+    new = handler.add_modified_psms(psm_list, include_original_psm=True)
+    full_rows = [
+        p
+        for p in new
+        if p.peptidoform.sequence == "HTFEVTGQETVAQIK" and not p.peptidoform.is_modified
+    ]
+    assert [(p.spectrum_id, p["metadata"]["original_psm"]) for p in full_rows] == [
+        ("1", True),
+        ("2", False),
+    ]
+    assert full_rows[1].rank == 1
+    assert len(new) == len({(p.spectrum_id, str(p.peptidoform)) for p in new})
+
+
+def test_end_modification_with_the_mass_of_the_flanking_residue_is_dropped(tmp_path):
+    from psm_utils import PSM
+
+    # +57.021 Da is both Carbamidomethyl and Gly. P1 has Gly before the peptide, P2 has Lys.
+    fasta = tmp_path / "proteins.fasta"
+    fasta.write_text(">P1\nMAGHTFEVTGQETVAQIKR\n>P2\nMAKHTFEVTGQETVAQIKR\n")
+    handler = PSMHandler(
+        aa_combinations=1,
+        fasta_file=str(fasta),
+        include_original_psm=True,
+        include_mumble_decoys=True,
+    )
+    precursor_mz = (Peptidoform("GHTFEVTGQETVAQIK/2").theoretical_mass + 2 * PROTON_MASS) / 2
+    psm_list = PSMList(
+        psm_list=[
+            PSM(
+                peptidoform=Peptidoform("HTFEVTGQETVAQIK/2"),
+                spectrum_id=spectrum_id,
+                run="run1",
+                rank=1,
+                is_decoy=False,
+                protein_list=[protein],
+                precursor_mz=precursor_mz,
+            )
+            for spectrum_id, protein in [("1", "P1"), ("2", "P2")]
+        ]
+    )
+    new = handler.add_modified_psms(psm_list, include_original_psm=True)
+
+    def candidates(spectrum_id, decoy_site):
+        return {
+            str(p.peptidoform)
+            for p in new
+            if p.spectrum_id == spectrum_id
+            and not p["metadata"]["original_psm"]
+            and p["metadata"]["mumble_decoy_site"] is decoy_site
+        }
+
+    n_terminal = {"[Carbamidomethyl]-HTFEVTGQETVAQIK/2", "H[Carbamidomethyl]TFEVTGQETVAQIK/2"}
+    real_1, real_2 = candidates("1", False), candidates("2", False)
+    assert "GHTFEVTGQETVAQIK/2" in real_1
+    assert not n_terminal & real_1
+    assert "HTFEVTGQETVAQIK[Carbamidomethyl]/2" in real_1
+    assert n_terminal <= real_2
+    # Decoy sites follow the number of real sites
+    assert len(candidates("1", True)) == len(real_1 - {"GHTFEVTGQETVAQIK/2"})
+
+
 if __name__ == "__main__":
     pytest.main()
+
+
+def test_psm_without_decoy_label_gets_candidates(tmp_path):
+    modification_file = tmp_path / "modifications.tsv"
+    modification_file.write_text("unimod_id\tname\tresidue\n34\tMethyl\tK\n")
+    handler = PSMHandler(modification_file=str(modification_file))
+    pf = Peptidoform("ARTKQTARKSTGGKAPR/2")
+    psm = PSM(
+        peptidoform=pf,
+        spectrum_id="1",
+        precursor_mz=(pf.theoretical_mass + 14.01565) / 2 + PROTON_MASS,
+    )
+    assert psm.is_decoy is None
+
+    new = handler.add_modified_psms(PSMList(psm_list=[psm]), include_original_psm=False)
+    assert {p["metadata"]["candidate_name"] for p in new} == {"Methyl"}
+
+
+def test_unreadable_or_outdated_cache_is_rebuilt(tmp_path, monkeypatch):
+    import pickle
+
+    monkeypatch.setattr(
+        _ModificationCache, "_get_cache_dir", classmethod(lambda cls: str(tmp_path))
+    )
+    modification_file = tmp_path / "modifications.tsv"
+    modification_file.write_text("unimod_id\tname\tresidue\n34\tMethyl\tK\n")
+
+    def load():
+        cache = _ModificationCache(modification_file=str(modification_file))
+        cache.load_cache()
+        with open(cache.cache_file, "rb") as f:
+            return cache, pickle.load(f)
+
+    cache_file = Path(_ModificationCache(modification_file=str(modification_file)).cache_file)
+    for content in [b"truncated", pickle.dumps({"metadata": (1, "hash")})]:
+        cache_file.write_bytes(content)
+        cache, cache_data = load()
+        assert ("Methyl",) in cache.modifications_names
+        assert cache_data["metadata"][0] == __version__
+    assert [f.name for f in tmp_path.iterdir() if f.suffix == ".tmp"] == []
+
+
+def test_cache_in_use_is_kept_and_no_temporary_file_is_left(tmp_path, monkeypatch):
+    import pickle
+
+    import mumble.mumble
+
+    monkeypatch.setattr(
+        _ModificationCache, "_get_cache_dir", classmethod(lambda cls: str(tmp_path))
+    )
+    modification_file = tmp_path / "modifications.tsv"
+    modification_file.write_text("unimod_id\tname\tresidue\n34\tMethyl\tK\n")
+    cache = _ModificationCache(modification_file=str(modification_file))
+    cache_file = Path(cache.cache_file)
+    real_replace = os.replace
+
+    cache.load_cache()
+    with open(cache_file, "rb") as f:
+        assert pickle.load(f)["metadata"] == cache._cache_metadata()
+
+    # The cache file is in use: the run continues and the existing cache is kept
+    cache_file.write_bytes(b"old")
+    monkeypatch.setattr(os, "replace", MagicMock(side_effect=PermissionError("in use")))
+    cache.load_cache(force_reload=True)
+    assert ("Methyl",) in cache.modifications_names
+    assert cache_file.read_bytes() == b"old"
+
+    # Writing fails
+    monkeypatch.setattr(os, "replace", real_replace)
+    monkeypatch.setattr(mumble.mumble.pickle, "dump", MagicMock(side_effect=OSError("disk full")))
+    with pytest.raises(OSError):
+        cache.load_cache(force_reload=True)
+
+    assert [f.name for f in tmp_path.iterdir() if f.suffix == ".tmp"] == []
+
+
+def test_each_setup_has_its_own_cache_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        _ModificationCache, "_get_cache_dir", classmethod(lambda cls: str(tmp_path))
+    )
+    methyl = tmp_path / "methyl.tsv"
+    methyl.write_text("unimod_id\tname\tresidue\n34\tMethyl\tK\n")
+    acetyl = tmp_path / "acetyl.tsv"
+    acetyl.write_text("unimod_id\tname\tresidue\n1\tAcetyl\tK\n")
+
+    def cache_files():
+        return sorted(f.name for f in tmp_path.glob("modifications_cache*.pkl"))
+
+    setups = [
+        _ModificationCache(modification_file=str(methyl)),
+        _ModificationCache(modification_file=str(acetyl)),
+        _ModificationCache(combination_length=2, modification_file=str(methyl)),
+    ]
+    for cache in setups:
+        cache.load_cache()
+    assert len(cache_files()) == 3
+
+    # Loading a setup again reads its own file
+    files_before = {f: os.path.getmtime(tmp_path / f) for f in cache_files()}
+    again = _ModificationCache(modification_file=str(acetyl))
+    again.load_cache()
+    assert again.modifications_names == [("Acetyl",)]
+    assert {f: os.path.getmtime(tmp_path / f) for f in cache_files()} == files_before
+
+    _ModificationCache._remove_cache()
+    assert cache_files() == []
