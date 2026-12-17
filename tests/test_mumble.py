@@ -38,6 +38,7 @@ class TestPSMHandler:
         )
 
         mod_handler = MagicMock(spec=_ModificationHandler)
+        mod_handler.unimod_ids = {}
         psm_handler = PSMHandler(aa_combinations=0, fasta_file=None, mass_error=0.02)
         psm_handler.modification_handler = mod_handler
 
@@ -787,7 +788,7 @@ class TestModificationHandler:
             psm_list_unmapped_psms, include_original_psm=False, include_decoy_psm=False
         )
 
-        assert len(mapped_psms) == 397
+        assert len(mapped_psms) == 313  # isobars at the same positions are merged
 
 
 class TestMumbleDecoySites:
@@ -836,6 +837,42 @@ class TestMumbleDecoySites:
         candidates = {str(p.peptidoform): p["metadata"]["mumble_decoy_site"] for p in psms[1:]}
 
         assert candidates == {"[PEITC]-ALGVLAQLIW/2": False}  # A[PEITC] would be its fragment twin
+
+    def test_isobaric_candidates_are_merged(self, tmp_path):
+        from psm_utils import PSM
+
+        mod_file = tmp_path / "mods.tsv"
+        mod_file.write_text(
+            "unimod_id\tname\tresidue\n121\tGG\tK\n1290\tDicarbamidomethyl\tK\n"
+            "1290\tDicarbamidomethyl\tH\n"
+        )
+        handler = PSMHandler(
+            include_mumble_decoys=True, include_original_psm=True, modification_file=str(mod_file)
+        )
+        shift = handler.modification_handler.name_to_mass_residue_dict["GG"].mass
+        pf = Peptidoform("SLKEFHLR/2")
+        psm = PSM(
+            peptidoform=pf,
+            spectrum_id="1",
+            precursor_mz=(pf.theoretical_mass + shift + 2 * PROTON_MASS) / 2,
+        )
+        psms = handler.get_modified_peptidoforms_list(psm, include_original_psm=True)
+        real = {
+            str(p.peptidoform): p["metadata"]["candidate_name"]
+            for p in psms[1:]
+            if not p["metadata"]["mumble_decoy_site"]
+        }
+        decoys = [str(p.peptidoform) for p in psms[1:] if p["metadata"]["mumble_decoy_site"]]
+
+        # both are allowed on K: one candidate; only Dicarbamidomethyl is allowed on H
+        assert real == {
+            "SLK[GG]EFHLR/2": "GG/Dicarbamidomethyl",
+            "SLKEFH[Dicarbamidomethyl]LR/2": "Dicarbamidomethyl",
+        }
+        # no decoy site has the residue masses of a real candidate or of another decoy
+        profiles = [handler._residue_mass_profile(Peptidoform(p)) for p in decoys]
+        assert len(set(profiles)) == len(profiles)
+        assert not any(p.startswith(("SLK[", "SLKEFH[")) for p in decoys)
 
     def test_flag_off_leaves_metadata_untouched(self):
         from psm_utils import PSM
@@ -959,7 +996,7 @@ def test_amino_acid_combination_and_unimod_gg_both_generated(tmp_path):
     )
     peptidoforms = {str(p.peptidoform) for p in handler.get_modified_peptidoforms_list(psm)}
     assert "GGPEPTIDEK/2" in peptidoforms
-    assert "PEPTIDEK[GG]/2" in peptidoforms
+    assert "PEPTIDEK[GG]/2" in peptidoforms  # merged with its isobar Dicarbamidomethyl
     assert not any("+" in p for p in peptidoforms)
 
 

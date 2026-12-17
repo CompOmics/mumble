@@ -28,6 +28,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   amino-acid combination (`aa_combinations`) on that side explains the same mass shift at the same
   isotope error, for example `[Carbamidomethyl]-PEPTIDE` when the protein has Gly before
   `PEPTIDE`. The decoy sites of that modification follow the remaining real sites.
+- Candidates of one spectrum with the same modified positions and the same mass on every residue,
+  such as GG and Dicarbamidomethyl on the same lysine, are returned as one candidate. It carries
+  the modification with the lowest Unimod accession; `metadata["candidate_name"]` lists the names
+  of all merged candidates, joined with `/` (for example `GG/Dicarbamidomethyl`). Decoy sites are
+  merged the same way. The modification cache is rebuilt once.
 
 ### Removed
 - Amino-acid substitution candidates and the `exclude_mutations` option

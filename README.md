@@ -239,7 +239,7 @@ keys to the PSM metadata, written as `meta:<key>` columns in a TSV file:
 |---|---|
 | `original_psm` | `True` for an original PSM, `False` for a candidate. |
 | `candidate_type` | `original`, `modification` or `extension`; joined with `+` for a combination of types. |
-| `candidate_name` | Names of the mass shifts of the candidate (empty for an original PSM). Extensions are named with a `+` prefix, such as `+GG`. |
+| `candidate_name` | Names of the mass shifts of the candidate (empty for an original PSM). Extensions are named with a `+` prefix, such as `+GG`. Isobaric candidates at the same positions are merged into one; their names are joined with `/`, such as `GG/Dicarbamidomethyl`. |
 | `isotope_error` | Isotope error at which the candidate explains the precursor mass. For an original PSM, the isotope error at which the unmodified peptide fits (`0` if it does not fit). |
 | `mass_shift` | With `include_original_psm`: the mass shift in Da between the precursor and the unmodified peptide of the original PSM, on the original PSM and its candidates. |
 | `unexplained_mass_shift` | Original PSMs only: `True` when the unmodified peptide fits at none of the `isotope_errors` and no candidate was generated. |

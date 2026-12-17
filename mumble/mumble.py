@@ -33,6 +33,8 @@ PROTON_MASS = 1.007276467  # (Da)
 # Amino acid combinations (protein-level extensions) are named "+" + residues, e.g. "+GG",
 # so they do not clash with Unimod names such as GG (ubiquitination remnant).
 AA_ADDITION_PREFIX = "+"
+# Version of the modification cache layout; part of the cache key
+CACHE_FORMAT = 2
 
 # suppress warnings from sqlalchemy
 warnings.filterwarnings("ignore", category=exc.SAWarning, message=".*will copy column.*")
@@ -251,6 +253,52 @@ class PSMHandler:
             return None
         return tuple(round(m, 4) for m in masses)
 
+    def _merge_identical_candidates(self, psms) -> list:
+        """
+        Merge candidates that differ only in the name of their modifications.
+
+        Candidates with the same modified positions and the same mass on every residue, such as
+        GG and Dicarbamidomethyl on the same lysine, give identical fragment ions. Of each such
+        group the candidate with the lowest Unimod accessions is kept, with the names of the
+        whole group joined with ``/`` in ``metadata["candidate_name"]``. Candidates without a
+        residue mass profile are kept as they are.
+
+        Args:
+            psms (list): Candidate PSMs of one spectrum.
+
+        return:
+            list: One PSM per group, in the order of the first candidate of each group.
+        """
+        unimod_ids = self.modification_handler.unimod_ids
+
+        def accessions(psm):
+            names = psm["metadata"]["candidate_name"]
+            return tuple(unimod_ids.get(n, float("inf")) for n in names.split(",")), names
+
+        groups = {}
+        for i, psm in enumerate(psms):
+            profile = self._residue_mass_profile(psm.peptidoform)
+            key = (profile, self._modified_positions(psm.peptidoform)) if profile else ("", i)
+            groups.setdefault(key, []).append(psm)
+        merged = []
+        for group in groups.values():
+            kept = min(group, key=accessions)
+            names = [kept["metadata"]["candidate_name"]]
+            names += sorted({p["metadata"]["candidate_name"] for p in group} - set(names))
+            kept["metadata"]["candidate_name"] = "/".join(names)
+            merged.append(kept)
+        return merged
+
+    @staticmethod
+    def _modified_positions(peptidoform) -> tuple:
+        """Positions that carry a modification: residue indices, ``N-term`` and ``C-term``."""
+        positions = [i for i, (_, mods) in enumerate(peptidoform.parsed_sequence) if mods]
+        if peptidoform.properties["n_term"]:
+            positions.append("N-term")
+        if peptidoform.properties["c_term"]:
+            positions.append("C-term")
+        return tuple(positions)
+
     def _get_modified_peptidoforms(self, psm, include_original_psm=False) -> list:
         """
         Get modified peptidoforms derived from a single PSM.
@@ -279,8 +327,7 @@ class PSMHandler:
         if include_mumble_decoys and include_original_psm:
             psm["metadata"]["mumble_decoy_site"] = False
 
-        decoys = []
-        profiles = {self._residue_mass_profile(psm.peptidoform)}
+        real, decoys = [], []
         modification_tuple_list = self.modification_handler.localize_mass_shift(
             psm, include_decoy_sites=include_mumble_decoys
         )
@@ -317,13 +364,17 @@ class PSMHandler:
                     if getattr(candidate, "decoy_site", False):
                         decoys.append(new_psm)
                     else:
-                        profiles.add(self._residue_mass_profile(new_psm.peptidoform))
-                        modified_peptidoforms.append(new_psm)
+                        real.append(new_psm)
 
+        real = self._merge_identical_candidates(real)
+        modified_peptidoforms.extend(real)
         # A decoy site with the same residue masses as a real candidate (e.g. residue 1 next to
         # an allowed N-terminal site) yields identical fragment ions and is not a decoy.
+        profiles = {self._residue_mass_profile(p.peptidoform) for p in [psm, *real]}
         modified_peptidoforms.extend(
-            p for p in decoys if self._residue_mass_profile(p.peptidoform) not in profiles
+            p
+            for p in self._merge_identical_candidates(decoys)
+            if self._residue_mass_profile(p.peptidoform) not in profiles
         )
 
         if include_original_psm:
@@ -589,6 +640,11 @@ class _ModificationHandler:
             self._add_amino_acid_combinations(add_aa_combinations)
 
         self.name_to_mass_residue_dict = self._get_name_to_mass_residue_dict()
+        self.unimod_ids = {
+            name: int(uid)
+            for name, uid in zip(self.modification_df["name"], self.modification_df["unimod_id"])
+            if pd.notna(uid)
+        }
 
         self.mass_error = mass_error
         # Precursor isotope errors: for each k the shift minus k 13C spacings is also matched.
@@ -1141,7 +1197,7 @@ class _ModificationCache:
         """Return the key that a cache file must match to be reused."""
         from mumble import __version__
 
-        return (__version__, self.combination_length, self.modification_file_hash)
+        return (__version__, CACHE_FORMAT, self.combination_length, self.modification_file_hash)
 
     def get_unimod_database(self):
         """
@@ -1203,6 +1259,7 @@ class _ModificationCache:
                 # Append modification details
                 modifications.append(
                     {
+                        "unimod_id": unimod_id,
                         "name": name,
                         "monoisotopic_mass": monoisotopic_mass,
                         "classification": classification,
@@ -1215,6 +1272,7 @@ class _ModificationCache:
         self.modification_df = pd.DataFrame(
             modifications,
             columns=[
+                "unimod_id",
                 "name",
                 "monoisotopic_mass",
                 "classification",
