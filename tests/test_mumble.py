@@ -980,6 +980,25 @@ def test_amino_acid_combination_matches_mass_shift(tmp_path):
     assert extended[0]["metadata"]["candidate_name"] == "+W"
 
 
+def test_amino_acid_combination_with_a_single_entry_fasta(tmp_path):
+    from psm_utils import PSM
+
+    fasta = tmp_path / "proteins.fasta"
+    fasta.write_text(">P1\nMKWPEPTIDEKR\n")
+    handler = PSMHandler(aa_combinations=1, fasta_file=str(fasta), include_original_psm=True)
+    pf = Peptidoform("PEPTIDEK/2")
+    psm = PSM(
+        peptidoform=pf,
+        spectrum_id="1",
+        protein_list=["P1"],
+        precursor_mz=(pf.theoretical_mass + std_aa_mass["W"] + 2 * PROTON_MASS) / 2,
+    )
+    psms = handler.get_modified_peptidoforms_list(psm, include_original_psm=True)
+    extended = [p for p in psms if p.peptidoform.sequence == "WPEPTIDEK"]
+    assert extended, [str(p.peptidoform) for p in psms]
+    assert extended[0]["metadata"]["candidate_type"] == "extension"
+
+
 def test_amino_acid_combination_and_unimod_gg_both_generated(tmp_path):
     from psm_utils import PSM
 

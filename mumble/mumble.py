@@ -1063,11 +1063,23 @@ class _ModificationHandler:
         proteins = []
         for protein in protein_list or []:
             try:
-                if sequence in self.fasta_file[protein].sequence:
+                if sequence in self._protein_record(protein).sequence:
                     proteins.append(protein)
             except KeyError:
                 logger.debug(f"Protein {protein} not found in fasta file")
         return proteins
+
+    def _protein_record(self, protein: str):
+        """
+        Record of one protein of the fasta file.
+
+        A fasta file with a single entry is indexed under the whole header line, including the
+        leading ``>``, so the accession is looked up with and without it.
+        """
+        try:
+            return self.fasta_file[protein]
+        except KeyError:
+            return self.fasta_file[f">{protein}"]
 
 
 class _ModificationCache:

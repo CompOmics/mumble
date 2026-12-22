@@ -41,6 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   when listed in a modification file.
 
 ### Fixed
+- Proteins are found in a fasta file that holds a single entry; amino-acid combinations were
+  not generated against it.
 - The candidates of a PSM are returned in a fixed order: allowed residues in the order of the
   modification list, then position in the peptide.
 - Precursor masses are computed with the mass of a proton (was a hydrogen atom, `charge` x
