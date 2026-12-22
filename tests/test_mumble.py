@@ -977,7 +977,7 @@ def test_amino_acid_combination_matches_mass_shift(tmp_path):
     extended = [p for p in psms if p.peptidoform.sequence == "WPEPTIDEK"]
     assert extended, [str(p.peptidoform) for p in psms]
     assert extended[0]["metadata"]["candidate_type"] == "extension"
-    assert extended[0]["metadata"]["candidate_name"] == "W"
+    assert extended[0]["metadata"]["candidate_name"] == "+W"
 
 
 def test_amino_acid_combination_and_unimod_gg_both_generated(tmp_path):

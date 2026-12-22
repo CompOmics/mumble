@@ -218,16 +218,12 @@ class PSMHandler:
         return:
             tuple: Candidate type (``modification`` or ``extension``; the types of a
             combination joined with ``+``) and the names of its mass shifts,
-            joined with ``,``.
+            joined with ``,``. Extensions keep the ``+`` prefix of their residues.
         """
         types, names = set(), []
         for loc, mod in candidate.Localised_mass_shifts:
-            if loc in ("prepeptide", "postpeptide"):
-                types.add("extension")
-                names.append(mod.removeprefix(AA_ADDITION_PREFIX))
-            else:
-                types.add("modification")
-                names.append(mod)
+            types.add("extension" if loc in ("prepeptide", "postpeptide") else "modification")
+            names.append(mod)
         return "+".join(sorted(types)), ",".join(names)
 
     @staticmethod
