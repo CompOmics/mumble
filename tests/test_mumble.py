@@ -1113,10 +1113,6 @@ def test_end_modification_with_the_mass_of_the_flanking_residue_is_dropped(tmp_p
     assert len(candidates("1", True)) == len(real_1 - {"GHTFEVTGQETVAQIK/2"})
 
 
-if __name__ == "__main__":
-    pytest.main()
-
-
 def test_psm_without_decoy_label_gets_candidates(tmp_path):
     modification_file = tmp_path / "modifications.tsv"
     modification_file.write_text("unimod_id\tname\tresidue\n34\tMethyl\tK\n")
@@ -1221,3 +1217,7 @@ def test_each_setup_has_its_own_cache_file(tmp_path, monkeypatch):
 
     _ModificationCache._remove_cache()
     assert cache_files() == []
+
+
+if __name__ == "__main__":
+    pytest.main()
